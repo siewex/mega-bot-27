@@ -8,8 +8,9 @@ log = logging.getLogger(__name__)
 
 
 class RecapState:
-    def __init__(self, path: Path):
+    def __init__(self, path: Path, season: str = ""):
         self.path = path
+        self.season = season.strip()
         self.path.parent.mkdir(parents=True, exist_ok=True)
         self._seen: set[str] = set()
         self._meta: dict[str, str] = {}
@@ -24,11 +25,19 @@ class RecapState:
             except Exception:
                 log.exception("Не удалось прочитать %s, начинаю с пустого состояния", self.path)
 
+    def _scoped(self, key: str) -> str:
+        # An empty season preserves compatibility with existing state files.
+        return f"season:{self.season}:{key}" if self.season else key
+
+    def _meta_key(self, key: str) -> str:
+        # Keep the old pinned post accessible so a new season can unpin it.
+        return key if key == "pinned_schedule_message_id" else self._scoped(key)
+
     def is_new(self, key: str) -> bool:
-        return key not in self._seen
+        return self._scoped(key) not in self._seen
 
     def mark_seen(self, key: str) -> None:
-        self._seen.add(key)
+        self._seen.add(self._scoped(key))
         self._save()
 
     def claim(self, key: str) -> bool:
@@ -36,22 +45,23 @@ class RecapState:
         сообщение Discord может прийти дважды подряд (MESSAGE_CREATE и MESSAGE_UPDATE,
         когда Discord дорисовывает превью ссылки), и второй обработчик иначе успеет
         пройти проверку, пока первый ждёт LLM."""
-        if key in self._seen:
+        if not self.is_new(key):
             return False
         self.mark_seen(key)
         return True
 
     def forget(self, key: str) -> None:
         """Откатить claim, если отправить не получилось — чтобы следующая попытка прошла."""
-        if key in self._seen:
-            self._seen.discard(key)
+        scoped = self._scoped(key)
+        if scoped in self._seen:
+            self._seen.discard(scoped)
             self._save()
 
     def get_meta(self, key: str) -> str | None:
-        return self._meta.get(key)
+        return self._meta.get(self._meta_key(key))
 
     def set_meta(self, key: str, value: str) -> None:
-        self._meta[key] = value
+        self._meta[self._meta_key(key)] = value
         self._save()
 
     def _save(self) -> None:

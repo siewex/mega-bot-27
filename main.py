@@ -754,7 +754,8 @@ async def main() -> None:
             "иначе каждый рестарт будет заново анонсировать текущую неделю/игры.",
             settings.recap_state_path,
         )
-    recap_state = RecapState(settings.recap_state_path)
+    recap_state = RecapState(settings.recap_state_path, season=settings.recap_season)
+    log.info("История отправок: сезон %s", settings.recap_season or "прежняя общая история")
 
     KNOWLEDGE = load_knowledge(settings.knowledge_dir)
     store = MessageStore(settings.db_path)
