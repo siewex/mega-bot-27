@@ -27,7 +27,7 @@ _COMPLETED_RE = re.compile(
 )
 _SCHEDULED_RE = re.compile(rf"^\s*(?P<away>{_ABBR})\s*@\s*(?P<home>{_ABBR})\s*$", re.IGNORECASE)
 # "Preseason Week 1" и просто "Week 1" — разные недели, у них не должен совпадать ключ дедупа.
-_WEEK_RE = re.compile(r"(pre[\s-]?season\s+)?week\s*(\d+)", re.IGNORECASE)
+_WEEK_RE = re.compile(r"(?:(pre[\s-]?season)\s+(?:week\s*)?|\bweek\s*)(\d+)\b", re.IGNORECASE)
 
 # Отдельная команда MTFranchiseBot, отфильтрованная ТОЛЬКО под несыгранные игры:
 #   Week 2: not yet played
@@ -143,7 +143,8 @@ MADDEN_TOOLS_URL = "https://madden.tools/franchise/leagues/00a9f6ec-c3f8-4c0b-b4
 
 
 def format_schedule_message(week: str, games: list[GameEvent]) -> str:
-    lines = [f"<b>Расписание · Неделя {week}</b>", ""]
+    period = f"Предсезонка · Неделя {week[4:]}" if week.startswith('pre-') else f"Неделя {week}"
+    lines = [f"<b>Расписание · {period}</b>", ""]
     for g in games:
         lines.append(f"{tag(g.away)} — {tag(g.home)}")
 

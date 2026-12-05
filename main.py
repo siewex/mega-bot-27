@@ -45,6 +45,7 @@ from recap import (
 )
 from game_schedule import detect_force, find_team_by_telegram, find_game_for_team, format_status_message, save_gametime, save_week_games, GameTimeRecord
 from recap_state import RecapState
+from manual_schedule import parse_manual_schedule
 from scorecard import render_scorecard
 from storage import MessageStore
 from textutils import md_to_tg_html, split_message, strip_markdown
@@ -429,6 +430,45 @@ async def cmd_replayforce(message: Message) -> None:
     await message.reply(f"Заново отправлено рекапов: {count or 0}. Смотри основной чат.")
 
 
+@router.message(Command("schedule"))
+async def cmd_schedule(message: Message) -> None:
+    if not is_admin(message.from_user.id if message.from_user else None):
+        return
+    if not settings.recap_chat_id:
+        await message.reply("Не задан RECAP_CHAT_ID — куда отправлять расписание.")
+        return
+    parts = message_text(message).split(maxsplit=2)
+    if len(parts) < 2:
+        await message.reply("Пришли /schedule 1 и список матчей с новых строк. Для предсезонки: /schedule pre-1. Можно ответить командой на сообщение со списком матчей.")
+        return
+    raw = parts[2] if len(parts) > 2 else message_text(message.reply_to_message) if message.reply_to_message else ""
+    try:
+        week, games = parse_manual_schedule(parts[1], raw)
+    except ValueError as exc:
+        await message.reply(str(exc), parse_mode=None)
+        return
+    # Explicit admin command intentionally allows reposting an existing week.
+    sent = await message.bot.send_message(
+        settings.recap_chat_id, format_schedule_message(week, games), parse_mode="HTML",
+        link_preview_options=LinkPreviewOptions(is_disabled=True),
+    )
+    recap_state.mark_seen(schedule_key(week))
+    save_week_games(recap_state, week, games)
+    old_pinned = recap_state.get_meta("pinned_schedule_message_id")
+    if old_pinned:
+        try:
+            await message.bot.unpin_chat_message(settings.recap_chat_id, message_id=int(old_pinned))
+        except TelegramBadRequest as exc:
+            log.warning("Не удалось открепить прошлое расписание: %s", exc)
+    try:
+        await message.bot.pin_chat_message(settings.recap_chat_id, sent.message_id, disable_notification=True)
+        recap_state.set_meta("pinned_schedule_message_id", str(sent.message_id))
+    except TelegramBadRequest:
+        await message.reply("Расписание отправлено, но не закреплено: проверь право бота закреплять сообщения.")
+        return
+    await message.reply(f"Расписание отправлено и закреплено. Матчей: {len(games)}.")
+
+
 @router.message(Command("reload"))
 async def cmd_reload(message: Message) -> None:
     global KNOWLEDGE
@@ -711,15 +751,9 @@ def make_recap_handler(bot: Bot):
             return
 
         if is_not_yet_played_message(raw_text):
-            # "Week N: not yet played" — отдельная команда, отфильтрованная только под
-            # несыгранные игры. Если расписание для этой недели ещё не отправлялось —
-            # это и есть расписание (раз все игры и так пока не сыграны). Если уже
-            # отправляли — это просто обновлённое напоминание, кто ещё не сыграл.
+            # This notification is always a remaining-games reminder.
             week, games = parse_weekly_board(raw_text)
             if week == "?" or not games:
-                return
-            if state.claim(schedule_key(week)):
-                await send_schedule(week, games)
                 return
             await send_remaining(week, games)
             return
