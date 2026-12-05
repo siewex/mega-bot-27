@@ -30,7 +30,7 @@ _ABBR = "|".join(sorted((re.escape(a) for a in TEAMS), key=len, reverse=True))
 
 _HEADER_RE = re.compile(
     rf"(?P<away>{_ABBR})\s+(?P<away_score>\d{{1,3}})\s*@\s*(?P<home>{_ABBR})\s+(?P<home_score>\d{{1,3}})"
-    rf"\s*·\s*(?:Week\s*(?P<week>\d+)\b|"
+    rf"\s*·\s*(?:Pre[ -]?season\s+(?:Week\s*)?(?P<preweek>\d+)\b|Week\s*(?P<week>\d+)\b|"
     r"(?P<round>Wild[ -]?Card(?:\s+Round)?|Divisional(?:\s+Round)?|"
     r"Conference(?:\s+Championships?)?|Super[ -]?Bowl)(?![a-z]))",
     re.IGNORECASE,
@@ -51,10 +51,14 @@ CATEGORY_LABELS = {"pass": "🎯 Пас", "rush": "🏃 Ран", "rec": "🙌 П
 
 def period_label(week: str) -> str:
     """Named playoff rounds already carry a display label, not a week number."""
+    if re.fullmatch(r"pre-\d+", week):
+        return f"Предсезонка · Неделя {week[4:]}"
     return f"Неделя {week}" if str(week).isdigit() else week
 
 
 def _header_period(header: re.Match) -> str:
+    if header.group("preweek"):
+        return f"pre-{header.group('preweek')}"
     if header.group("week"):
         return header.group("week")
     round_name = re.sub(r"[\s-]+", "", header.group("round").lower())
