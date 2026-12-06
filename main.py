@@ -29,6 +29,7 @@ from boxscore import (
 )
 from config import settings
 from discord_relay import RecapRelayClient
+from bulletins import parse_bulletin, deliver_bulletin
 from llm import LLMClient, LLMError
 from prompt import build_system_prompt, load_knowledge
 from recap import (
@@ -633,6 +634,18 @@ def make_recap_handler(bot: Bot):
     state = recap_state  # общий инстанс — нужен и обработчику реплаев на расписание
 
     async def handle_recap(raw_text: str, *, force: bool = False) -> int | None:
+        bulletin = parse_bulletin(raw_text)
+        if bulletin:
+            log.info("RAW %s (%s символов, без обрезки): %r", bulletin.kind, len(raw_text), raw_text)
+            destination = settings.recap_chat_id
+            if not destination:
+                log.warning("Не задан RECAP_CHAT_ID для публикаций лиги")
+                return
+            async def send_bulletin(text):
+                await bot.send_message(destination, text, parse_mode="HTML",
+                                       link_preview_options=LinkPreviewOptions(is_disabled=True))
+            return await deliver_bulletin(bulletin, llm, state, send_bulletin)
+
         if is_transactions_message(raw_text):
             if not settings.transactions_chat_id:
                 return
