@@ -22,7 +22,7 @@ TEAMS = {
     "JAX": {"emoji": "😾", "telegram": "@StasVII", "custom_emoji_id": "5208468614650275488", "custom_emoji_fallback": "🐈"},
 
     "LV": {"emoji": "☠️", "telegram": "@Hvosssteg", "custom_emoji_id": "5208752254290503931", "custom_emoji_fallback": "🏴‍☠️"},
-    "DEN": {"emoji": "🐎", "telegram": "@DrobiazgoD", "custom_emoji_id": "5208581374721666314", "custom_emoji_fallback": "🐴"},
+    "DEN": {"emoji": "🐎", "telegram": "@BAJIEPA_23", "custom_emoji_id": "5208581374721666314", "custom_emoji_fallback": "🐴"},
     "LAC": {"emoji": "⚡️", "telegram": "@dail87", "custom_emoji_id": "5206434058577389431", "custom_emoji_fallback": "⚡️"},
     "KC": {"emoji": "🏹", "telegram": "@mahomes15", "custom_emoji_id": "5206458754639341995", "custom_emoji_fallback": "👨‍🍳"},
 
