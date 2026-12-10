@@ -38,7 +38,7 @@ TEAMS = {
 
     "ATL": {"emoji": "🪶", "telegram": "@Oleg_Oleynikov", "custom_emoji_id": "5206341686715754659", "custom_emoji_fallback": "🦅"},
     "TB": {"emoji": "🏴‍☠️", "telegram": "@teodossi", "custom_emoji_id": "5208947572223256404", "custom_emoji_fallback": "🏴‍☠️"},
-    "CAR": {"emoji": "🐈‍⬛️", "telegram": "@udzhinable", "custom_emoji_id": "5208836903800940525", "custom_emoji_fallback": "🐈‍⬛"},
+    "CAR": {"emoji": "🐈‍⬛️", "telegram": "@billy_billy_p", "custom_emoji_id": "5208836903800940525", "custom_emoji_fallback": "🐈‍⬛"},
     "NO": {"emoji": "⚜️", "telegram": "@ellwoood", "custom_emoji_id": "5208779540217736904", "custom_emoji_fallback": "😇"},
 
     "SEA": {"emoji": "🌧", "telegram": "@Archi059", "custom_emoji_id": "5208838157931390018", "custom_emoji_fallback": "🦅"},
