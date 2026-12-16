@@ -32,7 +32,7 @@ from config import settings
 from discord_relay import RecapRelayClient
 from bulletins import parse_bulletin, deliver_bulletin
 from llm import BalanceExhausted, LLMClient, LLMError
-from prompt import build_system_prompt, load_knowledge
+from prompt import build_system_prompt, load_documents, select_documents
 from recap import (
     GameEvent,
     format_remaining_message,
@@ -64,7 +64,7 @@ router = Router()
 store: MessageStore
 llm: LLMClient
 tools: ToolRunner = ToolRunner("")
-KNOWLEDGE = ""
+KNOWLEDGE: dict[str, str] = {}
 BOT_USER: User | None = None
 recap_state: RecapState
 recap_handler = None  # заполняется в main(); тот же обработчик, что и у Discord-relay
@@ -222,7 +222,12 @@ def build_llm_messages(history) -> list[dict]:
             msgs.append({"role": role, "content": content})
     if msgs and msgs[0]["role"] == "assistant":
         msgs.insert(0, {"role": "user", "content": "[контекст]: продолжение разговора в чате лиги"})
-    system = build_system_prompt(settings.bot_name, settings.commissioners, KNOWLEDGE, bool(tools.tools))
+    selected = select_documents(KNOWLEDGE, history)
+    has_rules = "01_reglament" in selected
+    context = "\n\n---\n\n".join(selected.values())
+    log.info("Справка для чата: регламент=%s, символов=%s", "да" if has_rules else "нет", len(context))
+    system = build_system_prompt(settings.bot_name, settings.commissioners, context,
+                                 bool(tools.tools), has_rules=has_rules)
     return [{"role": "system", "content": system}] + msgs
 
 
@@ -279,11 +284,19 @@ async def cmd_help(message: Message) -> None:
 async def cmd_rules(message: Message) -> None:
     if not chat_allowed(message):
         return
+    if len(message_text(message).split(maxsplit=1)) == 2:
+        if message.via_bot or message.is_automatic_forward or (message.from_user and message.from_user.is_bot):
+            return
+        if not settings.api_key or "01_reglament" not in KNOWLEDGE:
+            await message.reply("Сейчас не могу проверить регламент. Обратись к комиссионерам.")
+            return
+        await answer_chat(message)
+        return
     url = os.getenv("RULES_URL", "").strip()
-    text = "📘 Регламент лиги MEGA — у меня в голове целиком, спрашивай любой пункт."
+    text = "📘 Чтобы проверить вопрос по регламенту MEGA, напиши /rules и вопрос одним сообщением."
     if url:
         text += f"\nПолный текст: {url}"
-    text += "\n\nНапример: «когда можно разыгрывать 4-й даун?» или «что будет за отказ от трейда?»"
+    text += "\n\nНапример, /rules Когда можно разыгрывать 4-й даун?"
     await message.reply(text, link_preview_options=LinkPreviewOptions(is_disabled=True))
 
 
@@ -503,8 +516,8 @@ async def cmd_reload(message: Message) -> None:
     global KNOWLEDGE
     if not is_admin(message.from_user.id if message.from_user else None):
         return
-    KNOWLEDGE = load_knowledge(settings.knowledge_dir)
-    await message.reply(f"🔄 База знаний перечитана: {len(KNOWLEDGE):,} символов.".replace(",", " "))
+    KNOWLEDGE = load_documents(settings.knowledge_dir)
+    await message.reply(f"🔄 База знаний перечитана: {sum(map(len, KNOWLEDGE.values())):,} символов.".replace(",", " "))
 
 
 @router.message(Command("balance"))
@@ -524,7 +537,7 @@ async def cmd_status(message: Message) -> None:
         return
     await message.reply(
         f"Модель: {settings.model}\nЗапасная: {settings.fallback_model or '—'}\n"
-        f"Рассуждения: {'выкл' if llm.deepseek else settings.reasoning_effort or '—'}\nБаза знаний: {len(KNOWLEDGE)} симв.\n"
+        f"Рассуждения: {'выкл' if llm.deepseek else settings.reasoning_effort or '—'}\nБаза знаний: {sum(map(len, KNOWLEDGE.values()))} симв.\n"
         f"Поиск в интернете: {'вкл' if tools.tools else 'выкл'}\n"
         f"Запросов сегодня: {sum(v for (u, d), v in _daily.items() if d == date.today())}"
     )
@@ -602,7 +615,10 @@ async def on_message(message: Message) -> None:
         return
     if message.text and message.text.startswith("/"):
         return  # незнакомые команды игнорируем
+    await answer_chat(message)
 
+
+async def answer_chat(message: Message) -> None:
     user_id = message.from_user.id if message.from_user else message.chat.id
     limit_msg = check_limits(user_id)
     if limit_msg:
@@ -614,7 +630,7 @@ async def on_message(message: Message) -> None:
     if not text:
         text = "(тегнул тебя без вопроса)"
     if message.quote and message.quote.text:
-        text = f"(цитирует: «{message.quote.text}»)\n{text}"
+        text = f"{text}\n(цитирует: «{message.quote.text}»)"
 
     reply = real_reply(message)
     if reply and not store.get(chat_id, reply.message_id):
@@ -875,7 +891,7 @@ async def main() -> None:
     recap_state = RecapState(settings.recap_state_path, season=settings.recap_season)
     log.info("История отправок: сезон %s", settings.recap_season or "прежняя общая история")
 
-    KNOWLEDGE = load_knowledge(settings.knowledge_dir)
+    KNOWLEDGE = load_documents(settings.knowledge_dir)
     store = MessageStore(settings.db_path)
     llm = LLMClient(
         base_url=settings.api_base_url,
@@ -895,12 +911,12 @@ async def main() -> None:
     BOT_USER = await bot.get_me()
     log.info(
         "Бот @%s запущен. Модель: %s. База знаний: %s символов. Поиск: %s",
-        BOT_USER.username, settings.model, len(KNOWLEDGE), "вкл" if tools.tools else "выкл",
+        BOT_USER.username, settings.model, sum(map(len, KNOWLEDGE.values())), "вкл" if tools.tools else "выкл",
     )
 
     await bot.set_my_commands([
         BotCommand(command="help", description="Как пользоваться ботом"),
-        BotCommand(command="rules", description="Про регламент лиги"),
+        BotCommand(command="rules", description="Проверить вопрос по регламенту лиги"),
         BotCommand(command="reset", description="Сбросить диалог (в личке)"),
         BotCommand(command="id", description="Показать chat_id и user_id"),
     ])
