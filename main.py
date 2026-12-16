@@ -13,7 +13,7 @@ from datetime import date
 
 from aiogram import Bot, Dispatcher, F, Router
 from aiogram.client.default import DefaultBotProperties
-from aiogram.exceptions import TelegramBadRequest
+from aiogram.exceptions import TelegramAPIError, TelegramBadRequest
 from aiogram.filters import Command, CommandStart
 from aiogram.types import BotCommand, BufferedInputFile, LinkPreviewOptions, Message, User
 from aiogram.utils.chat_action import ChatActionSender
@@ -27,10 +27,11 @@ from boxscore import (
     is_boxscore_message,
     parse_boxscore_messages,
 )
+from advance import ScheduleError, advance_week, load_schedule, order
 from config import settings
 from discord_relay import RecapRelayClient
 from bulletins import parse_bulletin, deliver_bulletin
-from llm import LLMClient, LLMError
+from llm import BalanceExhausted, LLMClient, LLMError
 from prompt import build_system_prompt, load_knowledge
 from recap import (
     GameEvent,
@@ -110,7 +111,7 @@ def is_schedule_post(message: Message | None) -> bool:
     if message is None:
         return False
     text = message.text or message.caption or ""
-    return text.startswith("Расписание · Неделя")
+    return text.startswith(("Расписание · Неделя", "Расписание · Предсезонка"))
 
 
 def is_gametime_confirmation(message: Message | None) -> bool:
@@ -173,6 +174,9 @@ def should_respond(message: Message) -> bool:
     if message.chat.type == "private":
         return True
     reply = real_reply(message)
+    if reply and re.match(r"^(?:GAME RECAP|BOX SCORE)\b", message_text(reply), re.I):
+        # A comment on a scorecard is for the league, even if it hits a trigger word.
+        return mentions_bot(message)
     if reply and BOT_USER and reply.from_user and reply.from_user.id == BOT_USER.id and not is_gametime_related_post(reply):
         return True
     if mentions_bot(message):
@@ -431,6 +435,42 @@ async def cmd_replayforce(message: Message) -> None:
     await message.reply(f"Заново отправлено рекапов: {count or 0}. Смотри основной чат.")
 
 
+_schedule_lock = asyncio.Lock()
+
+
+async def publish_schedule(bot, state, week, games, *, manual=False):
+    """Serialize automatic and manual sends, and keep the previous pin if pinning fails."""
+    async with _schedule_lock:
+        key = schedule_key(week)
+        current = state.get_meta("current_week")
+        if not manual and (not state.is_new(key) or (current and order(current) > order(week))):
+            log.info("Расписание %s пропущено, уже опубликовано или устарело (текущая %s)", week, current)
+            return None
+        chat = settings.recap_chat_id
+        sent = await bot.send_message(
+            chat, format_schedule_message(week, games), parse_mode="HTML",
+            link_preview_options=LinkPreviewOptions(is_disabled=True),
+        )
+        state.mark_seen(key)
+        # A late copy of the full board shouldn't become a second Telegram post.
+        state.mark_seen(remaining_key(week, games))
+        save_week_games(state, week, games)
+        log.info("Расписание %s отправлено, матчей %s", week, len(games))
+        previous = state.get_meta("pinned_schedule_message_id")
+        try:
+            await bot.pin_chat_message(chat, sent.message_id, disable_notification=True)
+        except TelegramAPIError as exc:
+            log.warning("Не удалось закрепить расписание (%s)", exc)
+            return False
+        state.set_meta("pinned_schedule_message_id", str(sent.message_id))
+        if previous and previous != str(sent.message_id):
+            try:
+                await bot.unpin_chat_message(chat, message_id=int(previous))
+            except (TelegramAPIError, ValueError) as exc:
+                log.warning("Не удалось открепить прошлое расписание (%s)", exc)
+        return True
+
+
 @router.message(Command("schedule"))
 async def cmd_schedule(message: Message) -> None:
     if not is_admin(message.from_user.id if message.from_user else None):
@@ -440,31 +480,19 @@ async def cmd_schedule(message: Message) -> None:
         return
     parts = message_text(message).split(maxsplit=2)
     if len(parts) < 2:
-        await message.reply("Пришли /schedule 1 и список матчей с новых строк. Для предсезонки: /schedule pre-1. Можно ответить командой на сообщение со списком матчей.")
+        await message.reply("Пришли /schedule 3 для загрузки с NeonSportz или добавь список матчей с новых строк. Для предсезонки — /schedule pre-1.")
         return
     raw = parts[2] if len(parts) > 2 else message_text(message.reply_to_message) if message.reply_to_message else ""
+    week = parts[1].lower()
     try:
-        week, games = parse_manual_schedule(parts[1], raw)
-    except ValueError as exc:
+        if raw:
+            week, games = parse_manual_schedule(week, raw)
+        else:
+            games = await load_schedule(week, settings.recap_season)
+    except (ValueError, ScheduleError) as exc:
         await message.reply(str(exc), parse_mode=None)
         return
-    # Explicit admin command intentionally allows reposting an existing week.
-    sent = await message.bot.send_message(
-        settings.recap_chat_id, format_schedule_message(week, games), parse_mode="HTML",
-        link_preview_options=LinkPreviewOptions(is_disabled=True),
-    )
-    recap_state.mark_seen(schedule_key(week))
-    save_week_games(recap_state, week, games)
-    old_pinned = recap_state.get_meta("pinned_schedule_message_id")
-    if old_pinned:
-        try:
-            await message.bot.unpin_chat_message(settings.recap_chat_id, message_id=int(old_pinned))
-        except TelegramBadRequest as exc:
-            log.warning("Не удалось открепить прошлое расписание: %s", exc)
-    try:
-        await message.bot.pin_chat_message(settings.recap_chat_id, sent.message_id, disable_notification=True)
-        recap_state.set_meta("pinned_schedule_message_id", str(sent.message_id))
-    except TelegramBadRequest:
+    if not await publish_schedule(message.bot, recap_state, week, games, manual=True):
         await message.reply("Расписание отправлено, но не закреплено: проверь право бота закреплять сообщения.")
         return
     await message.reply(f"Расписание отправлено и закреплено. Матчей: {len(games)}.")
@@ -479,13 +507,24 @@ async def cmd_reload(message: Message) -> None:
     await message.reply(f"🔄 База знаний перечитана: {len(KNOWLEDGE):,} символов.".replace(",", " "))
 
 
+@router.message(Command("balance"))
+async def cmd_balance(message: Message) -> None:
+    if message.chat.type != "private" or not is_admin(message.from_user.id if message.from_user else None):
+        return
+    try:
+        result = await llm.balance()
+    except LLMError as exc:
+        result = str(exc)
+    await message.reply(result, parse_mode=None)
+
+
 @router.message(Command("status"))
 async def cmd_status(message: Message) -> None:
     if not is_admin(message.from_user.id if message.from_user else None):
         return
     await message.reply(
         f"Модель: {settings.model}\nЗапасная: {settings.fallback_model or '—'}\n"
-        f"Reasoning: {settings.reasoning_effort or '—'}\nБаза знаний: {len(KNOWLEDGE)} симв.\n"
+        f"Рассуждения: {'выкл' if llm.deepseek else settings.reasoning_effort or '—'}\nБаза знаний: {len(KNOWLEDGE)} симв.\n"
         f"Поиск в интернете: {'вкл' if tools.tools else 'выкл'}\n"
         f"Запросов сегодня: {sum(v for (u, d), v in _daily.items() if d == date.today())}"
     )
@@ -559,7 +598,7 @@ async def on_schedule_reply(message: Message) -> None:
 
 @router.message(F.text | F.caption)
 async def on_message(message: Message) -> None:
-    if not should_respond(message):
+    if not settings.api_key or not should_respond(message):
         return
     if message.text and message.text.startswith("/"):
         return  # незнакомые команды игнорируем
@@ -599,6 +638,10 @@ async def on_message(message: Message) -> None:
         thread_id = message.message_thread_id if message.is_topic_message else None
         async with ChatActionSender.typing(bot=message.bot, chat_id=chat_id, message_thread_id=thread_id):
             answer = await llm.complete(build_llm_messages(history), tools.tools or None, tools.run)
+    except BalanceExhausted:
+        if message.chat.type == "private" and is_admin(user_id):
+            await message.reply("На DeepSeek закончились средства. После пополнения проверь /balance.")
+        return
     except LLMError as e:
         log.error("Ошибка LLM: %s", e)
         await message.reply(f"Что-то я подвис 🥲 Попробуй ещё раз чуть позже. Если срочно — пиши комиссионерам{commissioners_hint()}.")
@@ -633,7 +676,57 @@ async def periodic_cleanup() -> None:
 def make_recap_handler(bot: Bot):
     state = recap_state  # общий инстанс — нужен и обработчику реплаев на расписание
 
+    pending = {}
+    latest_advance = None
+
+    def stale(week):
+        current = state.get_meta("current_week")
+        return bool((current and order(current) > order(week)) or
+                    (latest_advance and order(latest_advance) > order(week)))
+
+    async def neon_fallback(week):
+        try:
+            # Give Discord a minute. Retry at roughly 5, 15 and 30 minutes.
+            for delay in (60, 240, 600, 900):
+                await asyncio.sleep(delay)
+                if stale(week) or not state.is_new(schedule_key(week)):
+                    return
+                try:
+                    games = await load_schedule(week, settings.recap_season)
+                except ScheduleError as exc:
+                    log.warning("Advance %s, расписание пока не получено. %s", week, exc)
+                    continue
+                if not stale(week) and state.is_new(schedule_key(week)):
+                    log.info("Расписание %s не пришло из Discord, использую NeonSportz", week)
+                    await publish_schedule(bot, state, week, games)
+                return
+            log.warning("Нет расписания для %s. После импорта попробуй /schedule %s", week, week)
+        except Exception:
+            log.exception("Ошибка резервной публикации расписания %s", week)
+        finally:
+            pending.pop(week, None)
+
+    async def on_advance(week, raw):
+        nonlocal latest_advance
+        current = state.get_meta("current_week")
+        if stale(week) or not state.is_new(schedule_key(week)):
+            log.info("Advance %s пропущен. Текущая неделя %s, сезон %s. Проверь RECAP_SEASON при смене сезона.",
+                     week, current, settings.recap_season)
+            return
+        latest_advance = week
+        _, embedded = parse_weekly_board(raw.replace("**", ""))
+        if embedded:
+            await publish_schedule(bot, state, week, embedded)
+            return
+        if week not in pending:
+            log.info("Advance %s. Жду список матчей из Discord 60 секунд", week)
+            pending[week] = asyncio.create_task(neon_fallback(week))
+
     async def handle_recap(raw_text: str, *, force: bool = False) -> int | None:
+        week = advance_week(raw_text)
+        if week:
+            await on_advance(week, raw_text)
+            return
         bulletin = parse_bulletin(raw_text)
         if bulletin:
             log.info("RAW %s (%s символов, без обрезки): %r", bulletin.kind, len(raw_text), raw_text)
@@ -717,32 +810,6 @@ def make_recap_handler(bot: Bot):
             log.info("Final scores пропущен: recap уходит только по box score со статами")
             return
 
-        async def send_schedule(week: str, games) -> None:
-            """Вызывать только после state.claim(schedule_key(week))."""
-            schedule_text = format_schedule_message(week, games)
-            try:
-                sent = await bot.send_message(
-                    settings.recap_chat_id, schedule_text, parse_mode="HTML",
-                    link_preview_options=LinkPreviewOptions(is_disabled=True),
-                )
-            except Exception:
-                state.forget(schedule_key(week))
-                raise
-            state.mark_seen(remaining_key(week, games))
-            save_week_games(state, week, games)
-
-            old_pinned = state.get_meta("pinned_schedule_message_id")
-            if old_pinned:
-                try:
-                    await bot.unpin_chat_message(settings.recap_chat_id, message_id=int(old_pinned))
-                except TelegramBadRequest as e:
-                    log.warning("Не удалось открепить прошлое расписание (%s)", e)
-            try:
-                await bot.pin_chat_message(settings.recap_chat_id, sent.message_id, disable_notification=True)
-                state.set_meta("pinned_schedule_message_id", str(sent.message_id))
-            except TelegramBadRequest as e:
-                log.warning("Не удалось закрепить расписание (%s) — у бота есть право 'Закреплять сообщения'?", e)
-
         async def send_remaining(week: str, unplayed) -> None:
             rkey = remaining_key(week, unplayed)
             if not state.claim(rkey):
@@ -764,22 +831,24 @@ def make_recap_handler(bot: Bot):
             return
 
         if is_not_yet_played_message(raw_text):
-            # This notification is always a remaining-games reminder.
-            week, games = parse_weekly_board(raw_text)
-            if week == "?" or not games:
+            # First board of the week is the schedule. Subsequent changes are reminders.
+            week, games = parse_remaining_games(raw_text)
+            if week == "?" or not games or stale(week):
+                return
+            if state.is_new(schedule_key(week)):
+                await publish_schedule(bot, state, week, games)
                 return
             await send_remaining(week, games)
             return
 
         # Сводка `scores` используется для расписания — recap по сыгранным играм
         # строится на отдельных уведомлениях Final scores выше.
-        week, games = parse_weekly_board(raw_text)
-        if week == "?" or not games:
+        week, games = parse_weekly_board(raw_text.replace("**", ""))
+        if week == "?" or not games or stale(week):
             return
 
         if not any(g.is_completed for g in games):
-            if state.claim(schedule_key(week)):
-                await send_schedule(week, games)
+            await publish_schedule(bot, state, week, games)
             return
 
         # Неделя уже в процессе (где-то есть счёт) — напоминаем, какие игры ещё не сыграны.
@@ -793,6 +862,8 @@ def make_recap_handler(bot: Bot):
 async def main() -> None:
     global store, llm, tools, KNOWLEDGE, BOT_USER, recap_state, recap_handler
     settings.validate()
+    if not settings.api_key:
+        log.info("Режим без ИИ. Чат отключён, расписание и карточки матчей работают.")
 
     if settings.recap_reset_on_start and settings.recap_state_path.exists():
         settings.recap_state_path.unlink()

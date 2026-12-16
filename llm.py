@@ -3,6 +3,7 @@
 import asyncio
 import logging
 import re
+import time
 from typing import Awaitable, Callable
 
 import aiohttp
@@ -16,6 +17,10 @@ ToolExecutor = Callable[[str, str], Awaitable[str]]
 
 class LLMError(Exception):
     pass
+
+
+class BalanceExhausted(LLMError):
+    """Keep automatic posts working during a temporary lack of credit."""
 
 
 class LLMClient:
@@ -33,6 +38,8 @@ class LLMClient:
         max_tool_rounds: int = 2,
     ):
         self.url = base_url.rstrip("/") + "/chat/completions"
+        self.deepseek = base_url.rstrip("/") in {"https://api.deepseek.com", "https://api.deepseek.com/v1"}
+        self._empty_until = 0.0
         self.api_key = api_key
         self.model = model
         self.fallback_model = fallback_model
@@ -57,9 +64,34 @@ class LLMClient:
         if self._session and not self._session.closed:
             await self._session.close()
 
+    async def balance(self) -> str:
+        if not self.deepseek or not self.api_key:
+            raise LLMError("Для подключения DeepSeek задай DEEPSEEK_API_KEY на хостинге и перезапусти бота.")
+        session = await self._get_session()
+        try:
+            async with session.get("https://api.deepseek.com/user/balance", allow_redirects=False,
+                                   timeout=aiohttp.ClientTimeout(total=12)) as response:
+                if response.status == 401:
+                    raise LLMError("DeepSeek не принял ключ. Проверь DEEPSEEK_API_KEY на хостинге.")
+                if response.status != 200:
+                    raise LLMError(f"Не удалось получить баланс DeepSeek (HTTP {response.status}).")
+                data = await response.json(content_type=None)
+            amounts = []
+            for entry in data["balance_infos"]:
+                amount, currency = str(entry["total_balance"]), entry["currency"]
+                if currency in ("USD", "CNY") and re.fullmatch(r"-?\d+(?:\.\d+)?", amount):
+                    amounts.append(f"{amount} {currency}")
+            if not amounts or not isinstance(data["is_available"], bool):
+                raise ValueError("Missing balance")
+            self._empty_until = 0.0 if data["is_available"] else time.monotonic() + 300
+            status = "Запросы доступны." if data["is_available"] else "Средств для новых запросов не хватает."
+            return "Баланс DeepSeek\n" + "\n".join(amounts) + "\n" + status
+        except (aiohttp.ClientError, asyncio.TimeoutError, ValueError, TypeError, KeyError) as exc:
+            raise LLMError("Не удалось получить баланс DeepSeek. Попробуй позже.") from exc
+
     async def _post(self, payload: dict) -> tuple[int, dict | str]:
         session = await self._get_session()
-        async with session.post(self.url, json=payload) as resp:
+        async with session.post(self.url, json=payload, allow_redirects=not self.deepseek) as resp:
             try:
                 data = await resp.json(content_type=None)
             except Exception:
@@ -91,6 +123,12 @@ class LLMClient:
             await asyncio.sleep(2)
             status, data = await self._post(payload)
 
+        if self.deepseek and status == 402:
+            self._empty_until = time.monotonic() + 300
+            log.warning("DeepSeek HTTP 402. Генерация приостановлена на 5 минут.")
+            raise BalanceExhausted("DeepSeek HTTP 402")
+        if self.deepseek and status != 200:
+            raise LLMError(f"DeepSeek HTTP {status}")
         if status != 200:
             raise LLMError(f"HTTP {status}: {str(data)[:300]}")
         if not isinstance(data, dict):
@@ -121,7 +159,9 @@ class LLMClient:
             payload: dict = {"model": model, "messages": history, "max_tokens": self.max_tokens}
             if self.temperature is not None:
                 payload["temperature"] = self.temperature
-            if self.reasoning_effort:
+            if self.deepseek:
+                payload["thinking"] = {"type": "disabled"}
+            elif self.reasoning_effort:
                 payload["reasoning_effort"] = self.reasoning_effort
             if use_tools:
                 payload["tools"] = tools
@@ -134,7 +174,9 @@ class LLMClient:
             history = payload["messages"]
             msg = self._message(data)
             usage = data.get("usage") or {}
-            log.info("LLM %s: prompt=%s completion=%s", model, usage.get("prompt_tokens"), usage.get("completion_tokens"))
+            log.info("LLM %s: prompt=%s completion=%s cache_hit=%s cache_miss=%s", model,
+                     usage.get("prompt_tokens"), usage.get("completion_tokens"),
+                     usage.get("prompt_cache_hit_tokens"), usage.get("prompt_cache_miss_tokens"))
 
             tool_calls = msg.get("tool_calls") or []
             if tool_calls and use_tools and executor and round_no < self.max_tool_rounds:
@@ -156,9 +198,15 @@ class LLMClient:
     async def complete(
         self, messages: list[dict], tools: list[dict] | None = None, executor: ToolExecutor | None = None
     ) -> str:
+        if not self.api_key:
+            raise LLMError("ИИ отключён, API_KEY не задан.")
         async with self._sem:
+            if time.monotonic() < self._empty_until:
+                raise BalanceExhausted("DeepSeek HTTP 402")
             try:
                 return await self._complete_with_model(self.model, messages, tools, executor)
+            except BalanceExhausted:
+                raise
             except (LLMError, aiohttp.ClientError, asyncio.TimeoutError) as e:
                 if not self.fallback_model or self.fallback_model == self.model:
                     raise LLMError(str(e)) from e

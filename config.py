@@ -70,7 +70,7 @@ class Settings:
     api_base_url: str = field(
         default_factory=lambda: _normalize_base_url(_str("API_BASE_URL", "https://shprotoness-ai.jq9gfk.workers.dev/v1"))
     )
-    api_key: str = field(default_factory=lambda: _str("API_KEY"))
+    api_key: str = field(default_factory=lambda: _str("API_KEY"), repr=False)
     model: str = field(default_factory=lambda: _str("MODEL", "grok-4.5"))
     fallback_model: str = field(default_factory=lambda: _str("FALLBACK_MODEL", "deepseek-v4-flash"))
     reasoning_effort: str = field(default_factory=lambda: _str("REASONING_EFFORT", "low"))
@@ -116,6 +116,14 @@ class Settings:
     )
 
     def __post_init__(self) -> None:
+        # A provider-specific secret must never be routed through a legacy proxy.
+        deepseek_key = _str("DEEPSEEK_API_KEY")
+        if deepseek_key:
+            self.api_key = deepseek_key
+            self.api_base_url = "https://api.deepseek.com"
+            self.model = "deepseek-flash"
+            self.fallback_model = ""
+            self.reasoning_effort = ""
         if self.db_path is None:
             self.db_path = self.data_dir / "bot.sqlite3"
         if self.recap_state_path is None:
@@ -126,7 +134,7 @@ class Settings:
         return bool(self.discord_bot_token and self.discord_recap_channel_id and self.recap_chat_id)
 
     def validate(self) -> None:
-        missing = [n for n, v in (("BOT_TOKEN", self.bot_token), ("API_KEY", self.api_key)) if not v]
+        missing = [n for n, v in (("BOT_TOKEN", self.bot_token), ("DEEPSEEK_API_KEY или API_KEY", self.api_key or self.recap_relay_enabled)) if not v]
         if missing:
             raise SystemExit(f"Не заданы обязательные переменные окружения: {', '.join(missing)}")
         if not self.knowledge_dir.is_dir():
