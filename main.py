@@ -279,8 +279,15 @@ async def cmd_fantasy(message: Message) -> None:
     if message.chat.type == "private":
         # Membership is separately checked by the Mini App, even with AI chat disabled.
         button = InlineKeyboardButton(text="🏈 Открыть MEGA Fantasy", web_app=WebAppInfo(url=FANTASY_URL + "/"))
-    elif chat_allowed(message) and BOT_USER:
-        button = InlineKeyboardButton(text="🏈 Войти в Fantasy", url=f"https://t.me/{BOT_USER.username}?start=fantasy")
+    elif chat_allowed(message) and BOT_USER and BOT_USER.username:
+        # Telegram only accepts web_app buttons in private chats. In groups a
+        # Main Mini App link opens over the chat, without a trip through /start.
+        direct = getattr(BOT_USER, "has_main_web_app", False)
+        param = "startapp" if direct else "start"
+        button = InlineKeyboardButton(
+            text="🏈 Открыть MEGA Fantasy" if direct else "🏈 Войти через личку бота",
+            url=f"https://t.me/{BOT_USER.username}?{param}=fantasy",
+        )
     else:
         return
     await message.answer("MEGA Fantasy • Драфт, состав и матчи вашей лиги",
