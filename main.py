@@ -265,6 +265,28 @@ HELP_TEXT = (
 )
 
 
+FANTASY_URL = os.getenv("FANTASY_URL", "").strip().rstrip("/")
+
+
+@router.message(Command("fantasy"))
+@router.message(CommandStart(deep_link=True), F.text.endswith(" fantasy"))
+async def cmd_fantasy(message: Message) -> None:
+    from aiogram.types import InlineKeyboardButton, InlineKeyboardMarkup, WebAppInfo
+    if not FANTASY_URL.startswith("https://"):
+        if message.chat.type == "private":
+            await message.answer("MEGA Fantasy пока не подключена.")
+        return
+    if message.chat.type == "private":
+        # Membership is separately checked by the Mini App, even with AI chat disabled.
+        button = InlineKeyboardButton(text="🏈 Открыть MEGA Fantasy", web_app=WebAppInfo(url=FANTASY_URL + "/"))
+    elif chat_allowed(message) and BOT_USER:
+        button = InlineKeyboardButton(text="🏈 Войти в Fantasy", url=f"https://t.me/{BOT_USER.username}?start=fantasy")
+    else:
+        return
+    await message.answer("MEGA Fantasy • Драфт, состав и матчи вашей лиги",
+                         reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]))
+
+
 @router.message(CommandStart())
 @router.message(Command("help"))
 async def cmd_help(message: Message) -> None:
@@ -914,7 +936,12 @@ async def main() -> None:
         BOT_USER.username, settings.model, sum(map(len, KNOWLEDGE.values())), "вкл" if tools.tools else "выкл",
     )
 
+    fantasy_runner = None
+    if FANTASY_URL.startswith("https://"):
+        from fantasy.service import start as start_fantasy
+        fantasy_runner = await start_fantasy(settings, bot)
     await bot.set_my_commands([
+        *([BotCommand(command="fantasy", description="🏈 MEGA Fantasy")] if fantasy_runner else []),
         BotCommand(command="help", description="Как пользоваться ботом"),
         BotCommand(command="rules", description="Проверить вопрос по регламенту лиги"),
         BotCommand(command="reset", description="Сбросить диалог (в личке)"),
@@ -944,6 +971,8 @@ async def main() -> None:
         await dp.start_polling(bot, allowed_updates=dp.resolve_used_update_types())
     finally:
         cleanup_task.cancel()
+        if fantasy_runner:
+            await fantasy_runner.cleanup()
         if discord_task is not None:
             discord_task.cancel()
         if discord_client is not None:

@@ -134,7 +134,11 @@ class Settings:
         return bool(self.discord_bot_token and self.discord_recap_channel_id and self.recap_chat_id)
 
     def validate(self) -> None:
-        missing = [n for n, v in (("BOT_TOKEN", self.bot_token), ("DEEPSEEK_API_KEY или API_KEY", self.api_key or self.recap_relay_enabled)) if not v]
+        fantasy_enabled = _str("FANTASY_URL").strip().startswith("https://")
+        missing = [n for n, v in (
+            ("BOT_TOKEN", self.bot_token),
+            ("DEEPSEEK_API_KEY или API_KEY", self.api_key or self.recap_relay_enabled or fantasy_enabled),
+        ) if not v]
         if missing:
             raise SystemExit(f"Не заданы обязательные переменные окружения: {', '.join(missing)}")
         if not self.knowledge_dir.is_dir():
