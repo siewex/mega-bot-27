@@ -2,7 +2,9 @@
 
 import asyncio
 import json
+import logging
 import time
+from collections import defaultdict
 from decimal import Decimal
 from pathlib import Path
 
@@ -37,6 +39,41 @@ PHOTOS = json.loads(Path(__file__).with_name("photos.json").read_text("utf8"))
 
 def line(row, aggregate=False):
     return [int(row.get(k) or 0) for k in (TOTALS if aggregate else METRICS)]
+
+
+def workload(row):
+    """Observable actions only. Madden does not export the coach's lineup."""
+    pos = POSITIONS[row["player__position"]]
+    if pos == "QB":
+        return int(row.get("passTotalAtt") or 0)
+    catches = int(row.get("recTotalCatches") or 0)
+    if pos == "RB":
+        return catches + int(row.get("rushTotalAtt") or 0)
+    return catches
+
+
+def project_depth(pool, season_usage, recent_usage):
+    """Calculate before any fantasy filters, retaining original ADR order."""
+    groups = defaultdict(list)
+    for pid, p in pool.items():
+        key = pid, p["team"]
+        p["volume"] = season_usage.get(key, 0)
+        p["volume3"] = None if recent_usage is None else recent_usage.get(key, 0)
+        p["depth"] = None
+        if not (p["injury"] or p["ir"] or p["suspended"]):
+            groups[p["team"], p["pos"]].append(p)
+    for group in groups.values():
+        group.sort(
+            key=lambda p: (
+                -(p["volume3"] or 0),
+                -p["volume"],
+                -(p["ovr"] or 0),
+                p["name"],
+                p["id"],
+            )
+        )
+        for i, p in enumerate(group, 1):
+            p["depth"] = i
 
 
 class Feed:
@@ -81,12 +118,8 @@ class Feed:
             await asyncio.sleep(1)
         raise ValueError(f"Неполная выдача {path}: {len(rows)} из {data['count']}")
 
-    async def stats(self, season, ids=None, **weeks):
-        total = {}
-        splits = set()
-        if season < 0:
-            return total
-        groups = await asyncio.gather(
+    async def stat_groups(self, season, **weeks):
+        return await asyncio.gather(
             *(
                 self.rows(
                     "stats/player/",
@@ -99,9 +132,26 @@ class Feed:
                 for pos in POSITIONS
             )
         )
+
+    async def stats(self, season, ids=None, usage=None, lines=None, **weeks):
+        total = {}
+        splits = set()
+        if season < 0:
+            return total
+        groups = await self.stat_groups(season, **weeks)
         for group in groups:
             for r in group:
                 key = str(r["player__rosterId"])
+                if lines is not None:
+                    lines.setdefault(key, []).append(
+                        (
+                            r["team__abbrName"],
+                            POSITIONS[r["player__position"]],
+                            workload(r),
+                        )
+                    )
+                if usage is not None:
+                    usage[key, r["team__abbrName"]] = workload(r)
                 if key in total:
                     splits.add(key)
                 points, games, _ = total.get(key, (0, 0, []))
@@ -194,11 +244,34 @@ class Feed:
         )
         ids = {str(r["rosterId"]): r["id"] for group in groups for r in group}
         last = await self.stats(season - 1, ids, weekIndex__lt=18)
-        active = (
-            await self.stats(season, ids, weekIndex__lt=18)
-            if league["stage"] == 1
-            else {}
-        )
+        season_usage = {}
+        active = {}
+        recent_usage = None
+        if league["stage"] == 1:
+            week = min(int(league["week"]), 17)
+            active = await self.stats(season, ids, usage=season_usage, weekIndex__lt=18)
+            if week < 3:
+                recent_usage = season_usage
+            else:
+                try:
+                    window = await self.stat_groups(
+                        season, weekIndex__gte=week - 2, weekIndex__lt=week + 1
+                    )
+                    recent_usage = {
+                        (str(r["player__rosterId"]), r["team__abbrName"]): workload(r)
+                        for group in window
+                        for r in group
+                    }
+                except (
+                    ValueError,
+                    KeyError,
+                    TypeError,
+                    aiohttp.ClientError,
+                    asyncio.TimeoutError,
+                ):
+                    logging.getLogger(__name__).warning(
+                        "Деп-чарт рассчитан по сезону: нет данных за три недели"
+                    )
         pool = {}
         for group in groups:
             for r in group:
@@ -231,6 +304,12 @@ class Feed:
                     id=key,
                     name=r["fullName"],
                     team=r["team"]["abbrName"],
+                    clubName=r["team"].get("displayName"),
+                    city=r["team"].get("cityName"),
+                    division=r["team"].get("divName"),
+                    pro=r.get("yearsPro"),
+                    ir=bool(r.get("isOnIR")),
+                    suspended=bool(r.get("active_suspensions_count")),
                     pos=POSITIONS[r["position"]],
                     neon=r["id"],
                     stats=stats,
@@ -248,6 +327,7 @@ class Feed:
                 )
         if len(pool) < 192 or (season and not any(p["games"] for p in pool.values())):
             raise ValueError("Недостаточно данных для драфта")
+        project_depth(pool, season_usage, recent_usage)
         return dict(
             season=season + 1,
             current=league["week"] + 1 if league["stage"] == 1 else 0,
@@ -272,7 +352,21 @@ class Feed:
         ids = {g["pk"] for g in games}
         if not all(g["pk"] in ids for g in done):
             raise ValueError("Расписание меняется")
-        stats = await self.stats(season - 1, weekIndex=week - 1) if done else {}
+        lines = {}
+        stats = (
+            await self.stats(season - 1, weekIndex=week - 1, lines=lines)
+            if done
+            else {}
+        )
+        finished = {g[k]["abbrName"] for g in done for k in ("awayTeam", "homeTeam")}
+        offense = {}
+        for pid, rows in lines.items():
+            teams = [x for x in rows if x[0] in finished]
+            if len(teams) != 1:
+                continue
+            club, pos, usage = teams[0]
+            offense.setdefault(club, {}).setdefault(pos, 0)
+            offense[club][pos] += stats[pid][0]
         opponents = {}
         for g in games:
             home, away = g["homeTeam"]["abbrName"], g["awayTeam"]["abbrName"]
@@ -282,6 +376,9 @@ class Feed:
             done=len(done),
             total=len(games),
             opponents=opponents,
+            finished=sorted(finished),
+            offense=offense,
+            touches={pid: rows[0][2] for pid, rows in lines.items() if len(rows) == 1},
             scores={k: v[0] for k, v in stats.items()},
             stamp=int(time.time()),
         )

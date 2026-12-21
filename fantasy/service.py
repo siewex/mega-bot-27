@@ -11,9 +11,11 @@ import time
 from collections import defaultdict
 from pathlib import Path
 
+from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import ClientSession, web
 
+from . import analytics, report
 from . import engine as game
 from .neon import Feed
 
@@ -46,6 +48,7 @@ def identify(token, raw):
 
 class Store:
     def __init__(self, path):
+        self.scouting = {}
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
@@ -72,6 +75,9 @@ class Store:
             )
 
     def put(self, code, s):
+        # The next week may already have results when a draft or week closes.
+        if s["stage"] == "season" and not s["locked"] and self.week(s).get("done"):
+            game.lock(s)
         self.save("r:" + code, s)
         self.rooms[code] = s
 
@@ -87,6 +93,7 @@ class Store:
                 cat["players"][pid] = dict(p, inactive=True)
         self.save("c:" + str(season), cat)
         self.catalogs[season] = cat
+        self.scouting.clear()
 
     def week(self, s):
         return self.weeks.get(f"{s['season']}/{s['week']}", {})
@@ -95,6 +102,7 @@ class Store:
         key = f"{season}/{week}"
         self.save("w:" + key, data)
         self.weeks[key] = data
+        self.scouting.clear()
         for code, s in list(self.rooms.items()):
             if (
                 (s["season"], s["week"]) == (season, week)
@@ -102,16 +110,52 @@ class Store:
                 and data["done"]
                 and not s["locked"]
             ):
-                self.put(
-                    code,
-                    dict(
-                        s,
-                        locked=True,
-                        rev=s["rev"] + 1,
-                        trades=[],
-                        members=[dict(t, claim=None) for t in s["members"]],
-                    ),
-                )
+                locked = json.loads(json.dumps(s))
+                game.lock(locked)
+                locked["rev"] += 1
+                self.put(code, locked)
+
+    def favorites(self, uid):
+        row = self.db.execute(
+            "SELECT v FROM kv WHERE k=?", ("watch:" + str(uid),)
+        ).fetchone()
+        return json.loads(row[0]) if row else []
+
+    def toggle(self, uid, pid, season):
+        game.check(pid in self.catalogs[season]["players"])
+        watch = self.favorites(uid)
+        if pid in watch:
+            watch.remove(pid)
+        else:
+            game.check(len(watch) < 100, "Можно отметить до 100 игроков")
+            watch.append(pid)
+        self.save("watch:" + str(uid), watch)
+
+    def history(self, room):
+        chain = []
+        while room:
+            chain.append(room)
+            room = self.rooms.get(room.get("predecessor"))
+        return analytics.records(reversed(chain), self.catalogs)
+
+    def forecast(self, cat, week):
+        season = cat["season"]
+        key = f"{season}/{week}"
+        if key not in self.scouting:
+            prior = [
+                self.weeks[f"{season}/{w}"]
+                for w in range(1, week)
+                if self.weeks.get(f"{season}/{w}", {}).get("offense")
+            ]
+            info = analytics.scout(
+                cat["players"],
+                prior,
+                week,
+                self.weeks.get(key, {}).get("opponents", {}),
+            )
+            info["version"] = secrets.token_hex(8)
+            self.scouting[key] = info
+        return self.scouting[key]
 
     def change(self, code, uid, admin, d, stamp):
         # No await between read and durable commit. One writer, rollback by discarding this copy.
@@ -120,6 +164,13 @@ class Store:
             cat = self.current()
             game.check(cat, "Загружаем NeonSportz")
             s = game.create(d, cat)
+            if d.get("previousRoom"):
+                old = self.rooms.get(d["previousRoom"])
+                game.check(
+                    old and old["stage"] == "done" and old["season"] < s["season"],
+                    "Выберите закрытый сезон",
+                )
+                s["predecessor"] = d["previousRoom"]
             code = secrets.token_hex(5).upper()
         else:
             game.check(code in self.rooms, "Код лиги не найден")
@@ -146,6 +197,7 @@ class Store:
                 "claim",
                 "offer",
                 "accept",
+                "block",
                 "waivers",
             ):
                 game.check(
@@ -166,7 +218,7 @@ class Store:
                     self.put(code, copy)
                     yield code
 
-    def view(self, uid, admin, code, cached=0):
+    def view(self, uid, admin, code, cached=0, forecast_id=None):
         rooms = [
             dict(
                 code=k,
@@ -183,21 +235,35 @@ class Store:
         if not s or (not admin and game.seat(s, uid) < 0):
             s = None
         cat = self.catalogs[s["season"]] if s else self.current()
-        data = dict(admin=admin, rooms=rooms, now=now(), room=None)
+        data = dict(
+            admin=admin, rooms=rooms, now=now(), room=None, watch=self.favorites(uid)
+        )
         if not cat:
             return data
         data.update(season=cat["season"], current=cat["current"], stamp=cat["stamp"])
         if cached != cat["stamp"]:
             data["players"] = list(cat["players"].values())
+        info = self.forecast(cat, s["week"] if s else min(18, max(1, cat["current"])))
+        if info["version"] != forecast_id:
+            data["scout"] = info
         if not s:
             return data
         me = game.seat(s, uid)
-        members = [dict(name=t["name"], roster=t["roster"]) for t in s["members"]]
+        members = [
+            dict(
+                name=t["name"],
+                roster=t["roster"],
+                budget=t.get("budget", 100),
+                block=t.get("block", {}) if game.is_contender(s, i) else {},
+            )
+            for i, t in enumerate(s["members"])
+        ]
         private = (
             {k: s["members"][me][k] for k in ("claim", "queue", "notify")}
             if me >= 0
             else {}
         )
+        private["bids"] = game.claims(s["members"][me]) if me >= 0 else []
         feed = self.week(s)
         adp = defaultdict(list)
         for r in self.rooms.values():
@@ -221,7 +287,11 @@ class Store:
             pairs=game.pairs(s),
             feed=feed,
             points=game.score(s, feed),
+            outlook=analytics.outlook(s, feed, info, game.pairs(s), cat["players"])
+            if s["stage"] == "season"
+            else [],
         )
+        data["room"].pop("predecessor", None)
         return data
 
 
@@ -260,14 +330,100 @@ class Server:
                     )
                 )
         elif s["stage"] in ("season", "done"):
-            info = (
-                f"Неделя {s['week']}. Проверьте стартовый состав."
-                if s["stage"] == "season"
-                else "Чемпион — " + s["members"][s["champion"]]["name"]
-            )
-            for t in s["members"]:
-                if t["notify"]:
-                    self.spawn(self.notice(t["uid"], s["name"] + " • " + info))
+            for i, t in enumerate(s["members"]):
+                if not t["notify"]:
+                    continue
+                if s["stage"] == "done":
+                    info = "Чемпион — " + s["members"][s["champion"]]["name"]
+                elif not game.is_contender(s, i):
+                    info = f"Неделя {s['week']}. Ваша команда завершила сезон. Сетка ПО доступна в таблице."
+                elif s["locked"]:
+                    info = f"Неделя {s['week']}. Составы уже закрыты."
+                else:
+                    info = f"Неделя {s['week']}. Проверьте стартовый состав."
+                self.spawn(self.notice(t["uid"], s["name"] + " • " + info))
+
+    async def publish(self, s, event, pid=None, actor=None):
+        target = os.getenv("FANTASY_CHAT_ID", "").strip()
+        if not target:
+            return
+        try:
+            if event == "close":
+                result = s["results"][-1]
+                image = await asyncio.to_thread(report.card, s["name"], result)
+                await self.bot.send_photo(
+                    int(target),
+                    BufferedInputFile(image, filename="MEGA-week.png"),
+                    caption=f"🏆 {s['name']} · Неделя {result['week']}\n/fantasy",
+                )
+            elif event == "block":
+                p = self.store.catalogs[s["season"]]["players"][pid]
+                await self.bot.send_message(
+                    int(target),
+                    f"🔄 {s['name']} · На обмене\n{p['name']} · {p['pos']} · {p['team']}\n{actor['name']} · {actor['block'][pid] or 'Слушаю предложения'}\n/fantasy",
+                )
+        except Exception as e:
+            LOG.warning("Fantasy publication failed: %s", type(e).__name__)
+
+    def alerts(self, s, before=None, old_catalog=None):
+        if s["stage"] == "done":
+            return
+        pool = self.store.catalogs[s["season"]]["players"]
+        for t in s["members"]:
+            if not t["notify"]:
+                continue
+            changes = []
+            for pid in self.store.favorites(t["uid"]):
+                if pid not in pool:
+                    continue
+                p = pool[pid]
+                if old_catalog and pid in old_catalog["players"]:
+                    old = old_catalog["players"][pid]
+                    if p["team"] != old["team"]:
+                        changes.append(f"{p['name']} → {p['team']}")
+                    if p.get("depth") == 1 and old.get("depth") != 1:
+                        changes.append(f"{p['name']} теперь {p['pos']}1 по прогнозу")
+                    if (p.get("injury") or p.get("ir")) and not (
+                        old.get("injury") or old.get("ir")
+                    ):
+                        changes.append(f"{p['name']} травмирован")
+                if before:
+
+                    def holder(room):
+                        return next(
+                            (m for m in room["members"] if pid in m["roster"]), None
+                        )
+
+                    was, owner = holder(before), holder(s)
+                    if was and not owner:
+                        changes.append(f"{p['name']} теперь свободен")
+                    if (
+                        owner
+                        and pid in owner.get("block", {})
+                        and (not was or pid not in was.get("block", {}))
+                    ):
+                        changes.append(f"{p['name']} выставлен на обмен")
+            if changes:
+                self.spawn(
+                    self.notice(
+                        t["uid"], ("⭐ " + s["name"] + "\n" + "\n".join(changes))[:3600]
+                    )
+                )
+
+    async def warm(self, cat):
+        season = cat["season"]
+        current = min(18, max(1, cat["current"]))
+        for week in range(current, 0, -1):
+            saved = self.store.weeks.get(f"{season}/{week}", {})
+            if saved.get("offense") and saved.get("done") == saved.get("total"):
+                continue
+            if now() - saved.get("stamp", 0) < 480 and "offense" in saved:
+                continue
+            try:
+                self.store.update_week(season, week, await self.feed.week(season, week))
+            except Exception:
+                LOG.warning("Недоступна статистика для прогнозов S%s W%s", season, week)
+                break
 
     async def timer(self):
         while True:
@@ -299,13 +455,25 @@ class Server:
                 except Exception:
                     LOG.exception("Neon week sync")
                     errors.append("Неделя не обновилась")
-            if refresh or not current or now() - current["stamp"] > 3600:
+            if (
+                refresh
+                or not current
+                or now() - current["stamp"] > 3600
+                or not any("depth" in p for p in current["players"].values())
+            ):
                 try:
-                    self.store.catalog(await self.feed.catalog())
+                    new = await self.feed.catalog()
+                    self.store.catalog(new)
+                    if current and current["season"] == new["season"]:
+                        for s in self.store.rooms.values():
+                            if s["season"] == new["season"]:
+                                self.alerts(s, old_catalog=current)
                 except Exception:
                     LOG.exception("Neon roster sync")
                     errors.append("Не удалось обновить игроков")
             self.error = " • ".join(set(errors))
+            if self.store.current():
+                await self.warm(self.store.current())
         finally:
             self.syncing = False
             if self.pending:
@@ -355,7 +523,15 @@ class Server:
             code = str(d.get("code", "")).strip().upper()
             if a == "profile":
                 return web.json_response(await self.profile(uid, d))
-            if a == "sync":
+            if a == "records":
+                room = self.store.rooms.get(code)
+                game.check(room and (admin or game.seat(room, uid) >= 0))
+                return web.json_response(
+                    self.store.history(room), headers={"Cache-Control": "no-store"}
+                )
+            if a == "watch":
+                self.store.toggle(uid, d["id"], int(d["season"]))
+            elif a == "sync":
                 game.check(admin)
                 game.check(
                     stamp - getattr(self, "manual", 0) >= 60,
@@ -364,12 +540,24 @@ class Server:
                 self.manual = stamp
                 self.spawn(self.sync(True))
             elif a != "state":
+                before = self.store.rooms.get(code)
                 code = self.store.change(code, uid, admin, d, stamp)
+                after = self.store.rooms[code]
+                if a in ("waivers", "accept", "block"):
+                    self.alerts(after, before=before)
+                if a == "close":
+                    self.spawn(self.publish(after, a))
+                if a == "block" and not d.get("remove"):
+                    i = game.seat(after, uid)
+                    if d["id"] not in before["members"][i].get("block", {}):
+                        self.spawn(self.publish(after, a, d["id"], after["members"][i]))
                 if a in ("start", "pick", "resume", "close"):
                     self.notify(code)
                 if a in ("create", "close"):
                     self.spawn(self.sync())
-            data = self.store.view(uid, admin, code, d.get("cached"))
+            data = self.store.view(
+                uid, admin, code, d.get("cached"), d.get("forecast_id")
+            )
             return web.json_response(
                 dict(data, error=self.error, syncing=self.syncing),
                 headers={"Cache-Control": "no-store"},

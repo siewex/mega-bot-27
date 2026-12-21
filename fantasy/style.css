@@ -2,6 +2,173 @@
   font-family: Roboto;
   src: url(Roboto.ttf);
 }
+.seasonline {
+  display: flex;
+  gap: 6px;
+  min-width: 0;
+}
+.seasonline > div {
+  flex: 1;
+  background: #19263c;
+  border-radius: 12px;
+  padding: 10px 6px;
+  text-align: center;
+  border: 1px solid #ffffff0a;
+}
+.seasonline .now {
+  border-color: var(--teal);
+  color: var(--teal);
+  background: #143633;
+}
+.seasonline b {
+  display: block;
+  font-size: 20px;
+  margin-top: 3px;
+}
+.seasonline small {
+  font-size: 11px;
+}
+.series {
+  display: grid;
+  gap: 12px;
+}
+.series > div:first-child {
+  padding-bottom: 10px;
+  border-bottom: 1px solid var(--line);
+}
+.award {
+  padding: 10px 0;
+  border-bottom: 1px solid var(--line);
+  overflow-wrap: anywhere;
+}
+.award b {
+  display: block;
+  font-size: 15px;
+  margin-top: 4px;
+}
+.award strong {
+  text-align: right;
+  font-size: 14px;
+}
+.insight {
+  padding: 13px;
+  border-radius: 14px;
+  background: linear-gradient(115deg, #182943, #133738);
+  display: grid;
+  gap: 12px;
+}
+.trio {
+  display: flex;
+  justify-content: space-between;
+  text-align: center;
+  gap: 6px;
+}
+.trio span {
+  flex: 1;
+}
+.trio strong {
+  font-size: 19px;
+}
+.trio small {
+  font-size: 11px;
+}
+.projection {
+  border-top: 1px solid #ffffff1a;
+  padding-top: 5px;
+}
+.odds {
+  background: #809dfd;
+  height: 6px;
+  overflow: hidden;
+  border-radius: 10px;
+  margin: 6px 0;
+}
+.odds i {
+  background: var(--teal);
+  display: block;
+  height: 100%;
+}
+.personal {
+  margin-top: 11px;
+  gap: 6px;
+}
+.personal button,
+.hubLinks button {
+  font-size: 12px;
+  min-height: 37px;
+  padding: 7px 4px;
+  line-height: 1.2;
+}
+.personal svg {
+  height: 16px;
+  width: 16px;
+}
+.comparison {
+  table-layout: fixed;
+  width: 100%;
+  font-size: 12px;
+}
+.comparison th,
+.comparison td {
+  padding: 9px 3px;
+  text-align: center;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.comparison td:first-child {
+  text-align: left;
+  color: var(--muted);
+}
+.comparison th button {
+  flex-direction: column;
+  font-size: 11px;
+  padding: 0 2px;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+}
+.comparison tr:last-child {
+  font-weight: 800;
+  color: var(--teal);
+}
+.comparison th svg {
+  width: 15px;
+  height: 15px;
+}
+#mockList button {
+  text-align: left;
+  padding: 7px;
+}
+#mockList .face {
+  width: 36px;
+  height: 36px;
+}
+#compareHits button {
+  margin-bottom: 5px;
+}
+#archive,
+.stack > div,
+.box > div {
+  min-width: 0;
+}
+.tabs:has([data-op="pane:watch"]) {
+  gap: 9px;
+}
+.tabs:has([data-op="pane:watch"]) button {
+  font-size: 12px;
+  flex-shrink: 0;
+}
+@media (max-width: 370px) {
+  .personal button,
+  .hubLinks button {
+    font-size: 11px;
+  }
+  .tabs:has([data-op="pane:watch"]) button {
+    font-size: 11px;
+  }
+  .trio strong {
+    font-size: 17px;
+  }
+}
 @font-face {
   font-family: Anton;
   src: url(Anton-Regular.ttf);
@@ -975,5 +1142,268 @@ label {
   }
   .row {
     gap: 7px;
+  }
+}
+.pickTools {
+  gap: 9px;
+}
+.find {
+  position: relative;
+}
+.find button {
+  position: absolute;
+  left: 4px;
+  top: 5px;
+  color: var(--muted);
+}
+.find input {
+  height: 42px;
+  padding: 8px 8px 8px 37px;
+  background: #121d30;
+  font-size: 15px;
+}
+.filterButton {
+  height: 42px;
+  border: 1px solid var(--line);
+  font-size: 13px;
+}
+.filterButton svg {
+  width: 17px;
+}
+.positionTabs {
+  gap: 6px;
+  overflow: visible;
+}
+.positionTabs button {
+  flex: 1;
+  padding: 9px 5px;
+  min-width: 0;
+}
+.ordering select {
+  font-size: 14px;
+  font-weight: 600;
+  min-width: 0;
+  padding: 9px 6px;
+  border-radius: 10px;
+}
+.ordering #sort {
+  flex: 1.55;
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 10px;
+}
+.chips button {
+  font-size: 12px;
+  color: var(--teal);
+  background: #193239;
+  padding: 7px 9px;
+  border-radius: 9px;
+}
+.chips svg {
+  width: 14px;
+  height: 14px;
+}
+.filterGrid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 13px 10px;
+}
+.filterGrid select {
+  font-size: 14px;
+  padding: 11px 5px;
+  background: #19263c;
+}
+.filterBody .small {
+  line-height: 1.45;
+}
+.filterBody label small {
+  font-weight: 550;
+}
+.clubTop {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  padding: 13px 10px;
+}
+.clubTop > img {
+  width: 51px;
+  height: 51px;
+}
+.teamPicker {
+  display: flex;
+  align-items: center;
+  position: relative;
+  cursor: pointer;
+  margin-top: 4px;
+}
+.teamPicker b {
+  font-size: 18px;
+  letter-spacing: -0.4px;
+}
+.teamPicker select {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.teamPicker:focus-within {
+  outline: 2px solid var(--teal);
+}
+.clubTop button {
+  width: 33px;
+  height: 38px;
+  padding: 0;
+}
+.clubTop .kicker {
+  font-size: 10px;
+  letter-spacing: 1px;
+}
+.backwards svg {
+  transform: rotate(180deg);
+}
+.depthGroup {
+  background: #121d30;
+  border-radius: 16px;
+  border: 1px solid #ffffff0f;
+  overflow: hidden;
+}
+.depthHead {
+  background: linear-gradient(
+    96deg,
+    color-mix(in srgb, var(--pos) 13%, transparent),
+    transparent
+  );
+  padding: 10px 12px;
+  color: var(--muted);
+  display: flex;
+  align-items: center;
+  font-size: 11px;
+  gap: 10px;
+  font-weight: 700;
+}
+.depthHead b {
+  font-size: 14px;
+  color: var(--pos);
+  flex: 1;
+}
+.depthHead span:last-child {
+  text-align: right;
+  width: 30px;
+}
+.depthRow {
+  display: flex;
+  width: 100%;
+  border-radius: 0;
+  text-align: left;
+  background: none;
+  border-top: 1px solid #ffffff0c;
+  padding: 11px 12px;
+  gap: 9px;
+}
+.depthRow.selected {
+  background: #22314b;
+}
+.depthRow .face {
+  height: 38px;
+  width: 38px;
+}
+.depthRow .badge {
+  display: none;
+}
+.depthRow .clubNote {
+  font-size: 11px;
+  color: var(--muted);
+  margin: 2px 0 5px;
+  font-weight: 500;
+  min-height: 13px;
+}
+.depthRow .spark {
+  border-radius: 6px;
+  background: #314059;
+  height: 3px;
+  overflow: hidden;
+}
+.spark i {
+  display: block;
+  height: 100%;
+  background: var(--pos);
+  border-radius: 6px;
+}
+.depthRow .usage {
+  width: 33px;
+  text-align: right;
+  font-size: 16px;
+}
+.depthRow .rate {
+  text-align: right;
+  width: 30px;
+  color: var(--muted);
+  font-size: 13px;
+}
+.depthRow .orderNum {
+  width: 34px;
+  text-align: left;
+}
+.depthRow .tag {
+  font-size: 11px;
+  padding: 4px;
+}
+.depthRow .pname {
+  font-size: 14px;
+}
+.tabs:has([data-op="pane:depth"]),
+.tabs:has([data-op="prof:depth"]) {
+  justify-content: space-between;
+  gap: 7px;
+}
+.tabs:has([data-op="pane:depth"]) button,
+.tabs:has([data-op="prof:depth"]) button {
+  font-size: 13px;
+}
+@media (max-width: 380px) {
+  .depthRow {
+    gap: 5px;
+    padding: 10px 8px;
+  }
+  .depthRow .face {
+    width: 30px;
+    height: 30px;
+  }
+  .depthRow .pname {
+    font-size: 13px;
+  }
+  .depthHead {
+    padding: 9px 8px;
+  }
+  .teamPicker b {
+    font-size: 15px;
+  }
+  .clubTop > img {
+    width: 38px;
+    height: 38px;
+  }
+  .clubTop {
+    gap: 4px;
+  }
+  .filterGrid {
+    gap: 11px 7px;
+  }
+  .filterGrid label small {
+    font-size: 11px;
+  }
+  .filterGrid select {
+    font-size: 13px;
+  }
+  .filterButton {
+    padding: 10px;
+  }
+  .tabs:has([data-op="pane:depth"]) button,
+  .tabs:has([data-op="prof:depth"]) button {
+    font-size: 12px;
   }
 }

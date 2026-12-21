@@ -3,6 +3,8 @@
 import secrets
 from collections import Counter
 
+from . import analytics
+
 SLOTS = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"]
 SIZE = 12
 
@@ -175,7 +177,16 @@ def score(s, feed):
     ]
 
 
-def finalize(s, feed):
+def optimal(ids, pool, scores):
+    # Mandatory slots first, then the best remaining eligible FLEX.
+    lineup = arrange(sorted(ids, key=lambda p: -scores.get(p, 0)), pool)[:7]
+    # The source may have reassigned a position since the lineup was locked.
+    if None in lineup:
+        return None, None
+    return lineup, sum(scores.get(p, 0) for p in lineup)
+
+
+def finalize(s, feed, pool):
     check(
         feed.get("done") and feed["done"] == feed["total"] and feed.get("scores"),
         "Ждём все результаты и статистику NeonSportz",
@@ -183,7 +194,37 @@ def finalize(s, feed):
     pts = score(s, feed)
     matches = pairs(s)
     seeds = [x["team"] for x in table(s)]
-    winners = [max(pair, key=lambda i: (pts[i], -seeds.index(i))) for pair in matches]
+    regular = s["week"] < s["end"] - int(s["n"] > 2)
+    winners = [
+        None
+        if regular and pts[a] == pts[b]
+        else max((a, b), key=lambda i: (pts[i], -seeds.index(i)))
+        for a, b in matches
+    ]
+    scores = feed["scores"]
+    best = []
+    for t in s["members"]:
+        roster = t["roster"]
+        valid = all(fits(pool[p]["pos"], i) for i, p in enumerate(roster[:7]))
+        best.append(optimal(roster, pool, scores) if valid else (None, None))
+    if regular:
+        drafted = [[] for _ in s["members"]]
+        for pick_info in s["picks"]:
+            drafted[pick_info["team"]].append(pick_info["id"])
+        possible_points = [optimal(ids, pool, scores)[1] for ids in drafted]
+        if None not in possible_points:
+            s["draftGames"] = s.get("draftGames", 0) + 1
+            draft = s.setdefault("draftPoints", [0] * s["n"])
+            for i, value in enumerate(possible_points):
+                draft[i] += value
+    for deal in s.get("deals", []):
+        if any(deal["src"] in x for x in matches) and any(
+            deal["dst"] in x for x in matches
+        ):
+            deal["games"] += 1
+            deal["delta"] += sum(scores.get(p, 0) for p in deal["get"]) - sum(
+                scores.get(p, 0) for p in deal["give"]
+            )
     s["results"].append(
         dict(
             week=s["week"],
@@ -191,13 +232,16 @@ def finalize(s, feed):
             pairs=matches,
             winners=winners,
             lineups=[t["roster"][:7] for t in s["members"]],
+            rosters=[t["roster"][:] for t in s["members"]],
+            optimal=[x[0] for x in best],
+            maximum=[x[1] for x in best],
             scores={
-                p: feed["scores"].get(p, 0)
-                for t in s["members"]
-                for p in t["roster"][:7]
+                p: feed["scores"].get(p, 0) for t in s["members"] for p in t["roster"]
             },
         )
     )
+    last = s["results"][-1]
+    last["awards"] = analytics.report(s, last, pool)
     if s["week"] == s["end"]:
         s.update(stage="done", champion=winners[0])
     else:
@@ -205,35 +249,211 @@ def finalize(s, feed):
         s["locked"] = False
 
 
-def replace(team, old, new, pool):
-    check(old in team["roster"] and new in pool, "Проверьте состав")
-    roster = [new if p == old else p for p in team["roster"]]
-    check(possible(roster, pool), "После обмена не собрать старт или превышен лимит QB")
-    team["roster"] = (
-        roster
-        if all(fits(pool[p]["pos"], i) for i, p in enumerate(roster))
-        else arrange(roster, pool)
+def is_contender(s, i):
+    return s["stage"] == "season" and any(i in pair for pair in pairs(s))
+
+
+def placed(ids, pool):
+    check(
+        len(ids) in (SIZE, SIZE - 1) and len(ids) == len(set(ids)),
+        "В составе должно остаться 11 или 12 игроков",
     )
+    check(possible(ids, pool), "Нарушен лимит позиции")
+    result = arrange(ids, pool)
+    check(None not in result, "После сделки не собрать старт")
+    return ids if all(fits(pool[p]["pos"], i) for i, p in enumerate(ids)) else result
+
+
+def replacement(roster, old, new, pool):
+    check(
+        new in pool and not pool[new].get("inactive") and new not in roster,
+        "Игрок недоступен",
+    )
+    if old:
+        check(old in roster, "Проверьте состав")
+        return placed([new if p == old else p for p in roster], pool)
+    check(len(roster) < SIZE, "Выберите игрока на отчисление")
+    return placed(roster + [new], pool)
+
+
+def claims(t):
+    if "bids" in t:
+        return t["bids"]
+    return [t["claim"] + [0]] if t.get("claim") else []
+
+
+def set_bids(t, bids):
+    t["bids"] = bids
+    t["claim"] = bids[0][:2] if bids else None
+
+
+def lock(s):
+    s.update(locked=True, trades=[])
+    for t in s["members"]:
+        set_bids(t, [])
 
 
 def waivers(s, pool):
     owned = {p for t in s["members"] for p in t["roster"]}
-    for idx in s["priority"][:]:
-        t = s["members"][idx]
-        claim = t["claim"]
-        if not claim:
+    pending = [
+        (price, i, new, old)
+        for i in s["priority"]
+        for new, old, price in claims(s["members"][i])
+    ]
+    for t in s["members"]:
+        set_bids(t, [])
+    while pending:
+        b = max(
+            range(len(pending)),
+            key=lambda j: (pending[j][0], -s["priority"].index(pending[j][1])),
+        )
+        price, i, new, old = pending.pop(b)
+        t = s["members"][i]
+        if new in owned or price > t.get("budget", 100) or not is_contender(s, i):
             continue
-        t["claim"] = None
-        new, old = claim
-        if new not in owned and old in t["roster"]:
-            replace(t, old, new, pool)
-            owned.add(new)
-            s["priority"].remove(idx)
-            s["priority"].append(idx)
-            s["log"].insert(
-                0, f"{t['name']} • + {pool[new]['name']} / − {pool[old]['name']}"
-            )
+        try:
+            roster = replacement(t["roster"], old, new, pool)
+        except ValueError:
+            continue
+        t.update(roster=roster, budget=t.get("budget", 100) - price)
+        owned.add(new)
+        s["priority"].remove(i)
+        s["priority"].append(i)
+        drop = " / − " + pool[old]["name"] if old else ""
+        s["log"].insert(
+            0,
+            f"Нед. {s['week']} · {t['name']} • + {pool[new]['name']}{drop} · ${price}",
+        )
     s["trades"] = []
+    clean_block(s)
+
+
+def clean_block(s):
+    for t in s["members"]:
+        t["block"] = {p: n for p, n in t.get("block", {}).items() if p in t["roster"]}
+
+
+def package(v):
+    ids = [v] if isinstance(v, str) else v
+    check(
+        isinstance(ids, list)
+        and 1 <= len(ids) <= 2
+        and all(isinstance(p, str) for p in ids)
+        and len(set(ids)) == len(ids),
+        "Выберите одного или двух игроков",
+    )
+    return ids
+
+
+def deal_rosters(s, x, pool):
+    give, get = package(x["give"]), package(x["get"])
+    result = []
+    for i, send, take in [(x["src"], give, get), (x["dst"], get, give)]:
+        check(is_contender(s, i), "Участник выбыл из борьбы")
+        ids = list(s["members"][i]["roster"])
+        check(all(p in ids for p in send), "Состав изменился")
+        incoming = iter(take)
+        roster = [next(incoming, None) if p in send else p for p in ids] + list(
+            incoming
+        )
+        roster = [p for p in roster if p is not None]
+        if len(roster) > SIZE:
+            drop = x.get("drop")
+            check(
+                drop in ids and drop not in send,
+                "Выберите отчисление для команды, получающей двух игроков",
+            )
+            roster.remove(drop)
+        result.append(placed(roster, pool))
+    return result
+
+
+def market(s, me, d, pool):
+    teams = s["members"]
+    t = teams[me]
+    a = d["action"]
+    if a == "block":
+        pid = d["id"]
+        check(pid in t["roster"])
+        board = t.setdefault("block", {})
+        if d.get("remove"):
+            board.pop(pid, None)
+        else:
+            board[pid] = " ".join(d.get("note", "").split())[:100]
+    elif a == "claim":
+        pid, old = d["id"], d.get("old")
+        bid = d.get("bid", 0)
+        check(
+            type(bid) is int and 0 <= bid <= t.get("budget", 100),
+            "Ставка превышает остаток FAAB или указана неверно",
+        )
+        check(not any(pid in x["roster"] for x in teams), "Игрок уже занят")
+        replacement(t["roster"], old, pid, pool)
+        others = [x for x in claims(t) if x[0] != pid]
+        check(len(others) < 5, "Максимум 5 заявок на рассмотрении")
+        set_bids(t, others + [[pid, old, bid]])
+    elif a == "cancel":
+        set_bids(t, [x for x in claims(t) if d.get("id") and x[0] != d["id"]])
+    elif a == "offer":
+        i = int(d["team"])
+        check(0 <= i < len(teams) and i != me)
+        counter = d.get("counter")
+        if counter:
+            check(
+                any(
+                    x["key"] == counter and x["src"] == i and x["dst"] == me
+                    for x in s["trades"]
+                ),
+                "Предложение уже закрыто",
+            )
+        x = dict(
+            key=secrets.token_hex(6),
+            src=me,
+            dst=i,
+            give=package(d["give"]),
+            get=package(d["get"]),
+            drop=d.get("drop"),
+        )
+        deal_rosters(s, x, pool)
+        s["trades"] = [
+            u
+            for u in s["trades"]
+            if u["key"] != counter and (u["src"], u["dst"]) != (me, i)
+        ] + [x]
+    elif a in ("accept", "reject"):
+        x = next((x for x in s["trades"] if x["key"] == d["key"]), None)
+        check(x and me in (x["src"], x["dst"]), "Обмен уже закрыт")
+        if a == "reject":
+            s["trades"].remove(x)
+            return
+        check(me == x["dst"])
+        other = teams[x["src"]]
+        other["roster"], t["roster"] = deal_rosters(s, x, pool)
+        for side in (other, t):
+            set_bids(side, [])
+        send, take = package(x["give"]), package(x["get"])
+        names = lambda group: ", ".join(pool[p]["name"] for p in group)
+        s["log"].insert(
+            0,
+            f"Нед. {s['week']} · {other['name']} отдаёт {names(send)} ⇄ {t['name']} отдаёт {names(take)}",
+        )
+        s.setdefault("deals", []).append(
+            dict(
+                src=x["src"],
+                dst=me,
+                give=send,
+                get=take,
+                week=s["week"],
+                delta=0,
+                games=0,
+            )
+        )
+        s["trades"] = [
+            u for u in s["trades"] if {x["src"], me}.isdisjoint((u["src"], u["dst"]))
+        ]
+        clean_block(s)
+    else:
+        raise ValueError("Нет такой команды")
 
 
 def action(s, uid, admin, d, pool, feed, now):
@@ -308,19 +528,16 @@ def action(s, uid, admin, d, pool, feed, now):
         return
     check(s["stage"] == "season" and d["week"] == s["week"], "Неделя уже завершена")
     if a == "close" and admin and s["locked"]:
-        finalize(s, feed)
+        finalize(s, feed, pool)
         return
     check(not s["locked"] and not feed.get("done"), "Составы на эту неделю закрыты")
     if a == "lock" and admin:
-        s["locked"] = True
-        s["trades"] = []
-        for t in teams:
-            t["claim"] = None
+        lock(s)
         return
     if a == "waivers" and admin:
         waivers(s, pool)
         return
-    check(me >= 0)
+    check(me >= 0 and is_contender(s, me), "Команда завершила сезон")
     t = teams[me]
     roster = t["roster"]
     if a == "swap":
@@ -330,50 +547,5 @@ def action(s, uid, admin, d, pool, feed, now):
             "Позиции не подходят",
         )
         roster[i], roster[j] = roster[j], roster[i]
-    elif a == "claim":
-        p, old = d["id"], d["old"]
-        check(
-            p in pool
-            and not pool[p].get("inactive")
-            and not any(p in x["roster"] for x in teams),
-            "Игрок недоступен",
-        )
-        replace(dict(roster=roster), old, p, pool)
-        t["claim"] = [p, old]
-    elif a == "cancel":
-        t["claim"] = None
-    elif a == "offer":
-        i = int(d["team"])
-        check(
-            0 <= i < len(teams)
-            and i != me
-            and not any(x["src"] == me for x in s["trades"]),
-            "Уже есть исходящее предложение",
-        )
-        replace(dict(roster=roster), d["give"], d["get"], pool)
-        replace(dict(roster=teams[i]["roster"]), d["get"], d["give"], pool)
-        s["trades"].append(
-            dict(key=secrets.token_hex(6), src=me, dst=i, give=d["give"], get=d["get"])
-        )
-    elif a in ("accept", "reject"):
-        x = next((x for x in s["trades"] if x["key"] == d["key"]), None)
-        check(x and me in (x["src"], x["dst"]))
-        if a == "accept":
-            check(me == x["dst"])
-            other = teams[x["src"]]
-            replace(t, x["get"], x["give"], pool)
-            replace(other, x["give"], x["get"], pool)
-            t["claim"] = other["claim"] = None
-            s["log"].insert(
-                0,
-                f"{other['name']} → {pool[x['give']]['name']} ⇄ {pool[x['get']]['name']} ← {t['name']}",
-            )
-            s["trades"] = [
-                u
-                for u in s["trades"]
-                if {x["src"], me}.isdisjoint((u["src"], u["dst"]))
-            ]
-        else:
-            s["trades"].remove(x)
     else:
-        raise ValueError("Нет такой команды")
+        market(s, me, d, pool)

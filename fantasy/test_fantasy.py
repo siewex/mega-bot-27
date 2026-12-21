@@ -13,7 +13,7 @@ from aiohttp import web
 from aiohttp.test_utils import TestClient, TestServer
 
 from . import engine as g
-from .neon import merge_weeks, rank
+from .neon import merge_weeks, project_depth, rank, workload
 from .service import Server, Store, identify, make_app
 
 
@@ -208,6 +208,61 @@ class League(unittest.TestCase):
                 identify("dummy", raw)
 
 
+class DepthChart(unittest.TestCase):
+    def test_role_metrics(self):
+        row = dict(passTotalAtt=31, rushTotalAtt=12, recTotalCatches=4)
+        for pos, expected in (("QB", 31), ("HB", 16), ("WR", 4), ("TE", 4)):
+            self.assertEqual(workload(dict(row, player__position=pos)), expected)
+        self.assertEqual(workload(dict(player__position="HB", rushTotalAtt=None)), 0)
+
+    def players(self):
+        return {
+            str(i): dict(
+                id=str(i),
+                name="Player " + str(i),
+                team="KC",
+                pos="RB",
+                injury=0,
+                ir=False,
+                suspended=False,
+                ovr=94 - i,
+                pts=100 - i,
+                games=2,
+            )
+            for i in range(6)
+        }
+
+    def test_usage_beats_ovr_only_in_chart(self):
+        pool = rank(self.players())
+        before = [(p["id"], p["adr"], p["pts"]) for p in pool.values()]
+        project_depth(
+            pool,
+            {("0", "KC"): 45, ("1", "KC"): 20, ("2", "KC"): 30},
+            {("0", "KC"): 3, ("1", "KC"): 9, ("2", "KC"): 9, ("3", "LV"): 50},
+        )
+        self.assertEqual([p["depth"] for p in pool.values()], [3, 2, 1, 4, 5, 6])
+        self.assertEqual(pool["3"]["volume3"], 0)
+        self.assertEqual(before, [(p["id"], p["adr"], p["pts"]) for p in pool.values()])
+
+    def test_position_club_and_unavailable(self):
+        pool = self.players()
+        pool["0"]["injury"] = 1
+        pool["1"]["ir"] = True
+        pool["2"]["suspended"] = True
+        pool["3"]["pos"] = "WR"
+        pool["4"]["team"] = "NYJ"
+        project_depth(pool, {}, None)
+        self.assertEqual(
+            [p["depth"] for p in pool.values()], [None, None, None, 1, 1, 1]
+        )
+
+    def test_season_then_ovr_fallback(self):
+        pool = self.players()
+        project_depth(pool, {("4", "KC"): 5, ("5", "KC"): 5}, None)
+        self.assertEqual([p["depth"] for p in pool.values()], [3, 4, 5, 6, 1, 2])
+        self.assertIsNone(pool["4"]["volume3"])
+
+
 class Web(unittest.IsolatedAsyncioTestCase):
     async def test_group_and_private_button(self):
         import main
@@ -231,6 +286,28 @@ class Web(unittest.IsolatedAsyncioTestCase):
                 0
             ][0]
             self.assertEqual(button.url, "https://t.me/DemoBot?start=fantasy")
+
+    async def test_main_app_opens_in_allowed_group(self):
+        import main
+
+        message = SimpleNamespace(
+            chat=SimpleNamespace(type="supergroup"), answer=AsyncMock()
+        )
+        user = SimpleNamespace(username="DemoBot", has_main_web_app=True)
+        with (
+            patch.object(main, "FANTASY_URL", "https://demo.invalid"),
+            patch.object(main, "BOT_USER", user),
+            patch.object(main, "chat_allowed", return_value=False) as allowed,
+        ):
+            await main.cmd_fantasy(message)
+            message.answer.assert_not_awaited()
+            allowed.return_value = True
+            await main.cmd_fantasy(message)
+            button = message.answer.await_args.kwargs["reply_markup"].inline_keyboard[
+                0
+            ][0]
+            self.assertEqual(button.url, "https://t.me/DemoBot?startapp=fantasy")
+            self.assertIsNone(button.web_app)
 
     async def test_server(self):
         store = Store(":memory:")
