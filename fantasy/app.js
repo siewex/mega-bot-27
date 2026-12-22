@@ -133,9 +133,11 @@ const ageText = (a) =>
 const labelWeek = () =>
   r.week === r.end
     ? "Финал"
-    : r.week === r.end - 1 && r.n > 2
-      ? "Полуфинал"
-      : "Неделя " + r.week;
+    : r.week === r.end - 2 && spots(r) > 4
+      ? "Четвертьфинал"
+      : r.week === r.end - 1 && spots(r) > 2
+        ? "Полуфинал"
+        : "Неделя " + r.week;
 function say(t) {
   let msg = $("#toast");
   (sheet.open ? sheet : document.body).append(msg);
@@ -156,25 +158,31 @@ function modal(html) {
   }
 }
 function closeModal() {
+  delete sheet.dataset.rev;
   filterDraft = null;
   sheet.close();
   profileId = "";
   tg?.BackButton.hide();
 }
 sheet.addEventListener("close", () => {
+  if (sheet.open) return;
+  if (sheet.contains($("#toast"))) document.body.append($("#toast"));
+  sheet.replaceChildren();
+  delete sheet.dataset.rev;
   filterDraft = null;
   profileId = "";
   tg?.BackButton.hide();
 });
 tg?.BackButton.onClick(closeModal);
 function popup(title, html) {
+  if (!sheet.open || !sheet.dataset.rev) sheet.dataset.rev = r?.rev ?? "";
   profileId = "";
   modal(
     `<div class="pad stack"><h2 style="margin-right:35px">${title}</h2>${html}</div>`,
   );
 }
 async function api(action, params = {}) {
-  const response = await fetch("api", {
+  const response = await fetch(action === "avatar" ? "avatar" : "api", {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
@@ -185,6 +193,8 @@ async function api(action, params = {}) {
       code,
       cached: stamp,
       forecast_id: scout?.version,
+      badges: Object.keys(badges),
+      powerStamp,
       week: r?.week,
       rev: r?.rev,
       ...params,
@@ -194,6 +204,7 @@ async function api(action, params = {}) {
   return response.json();
 }
 function goto(p) {
+  if (p === "commissioner") adminPane = "main";
   page = p;
   tablePane = "ranks";
   pane = "pool";
@@ -217,6 +228,13 @@ async function load(action = "state", params = {}) {
   let seq = ++polling;
   if (action !== "state") waiting = true;
   try {
+    if (
+      sheet.open &&
+      sheet.dataset.rev &&
+      action !== "state" &&
+      !["join", "create", "notify", "sync", "queue", "pick"].includes(action)
+    )
+      params.rev = +sheet.dataset.rev;
     let next = await api(action, params);
     if (seq !== polling) return;
     let before = r,
@@ -224,6 +242,17 @@ async function load(action = "state", params = {}) {
     data = next;
     if (next.scout) scout = next.scout;
     r = data.room;
+    const available = { ...badges, ...next.badges };
+    badges = Object.fromEntries(
+      (r?.members || [])
+        .filter((m) => m.badge && available[m.badge])
+        .map((m) => [m.badge, available[m.badge]]),
+    );
+    if (!r || before?.code !== r.code || next.powerStamp) powerWeek = 0;
+    if (next.powerStamp || !r) {
+      rankings = next.power || [];
+      powerStamp = next.powerStamp || "";
+    }
     drift = data.now * 1000 - Date.now();
     if (data.players) {
       players = data.players;
@@ -270,15 +299,44 @@ async function load(action = "state", params = {}) {
         renderProfile();
       if (filterDraft && sheet.open) previewCount();
     }
+    if (
+      [
+        "leagueName",
+        "format",
+        "order",
+        "seconds",
+        "renameTeam",
+        "tradeRules",
+        "balance",
+        "access",
+        "advanceMode",
+      ].includes(action)
+    )
+      say("Изменения сохранены");
+    if (action === "avatar")
+      say(own()?.badge ? "Аватарка сохранена" : "Аватарка удалена");
+    if (action === "cancelDraw") say("Жеребьёвка отменена");
+    if (
+      r?.stage === "lobby" &&
+      r.lottery &&
+      !sheet.open &&
+      (before?.code !== r.code || before?.drawCount !== r.drawCount) &&
+      data.now - r.lottery.at < 4 + r.lottery.slots.length * 1.65
+    )
+      showLottery();
     if (action === "offer") say("Обмен предложен");
     if (action === "claim") say("Заявка сохранена");
     if (action === "sync") say("Обновление запрошено");
+    if (action === "plan")
+      say(r.draftAt ? "Время драфта сохранено" : "Настройки сохранены");
   } catch (e) {
     if (seq !== polling) return;
     if (!data.now)
       main.innerHTML =
         empty(esc(e.message)) + btn("retry", "Повторить", "full");
     else {
+      if (action !== "state" && e.message.startsWith("Данные изменились"))
+        closeModal();
       say(e.message);
       if (action !== "state") setTimeout(() => load(), 50);
     }
@@ -312,7 +370,7 @@ function draw(force = false) {
       btn(
         "page:" + k,
         ic(k === "home" ? "room" : k) + t,
-        page === k ? "on" : "",
+        page === k || (page === "commissioner" && k === "home") ? "on" : "",
       ),
     )
     .join("");
@@ -320,7 +378,9 @@ function draw(force = false) {
   head.innerHTML = `<div class="brand">MEGA <b>FANTASY</b></div>${btn("switch", `<span class="cut">${r ? esc(r.name) : "Мои лиги"}</span>` + ic("down"), "cut")}`;
   let view = !data.stamp
     ? empty("Загружаем игроков MEGA…")
-    : ({ home, draft, roster, game, stats, table }[page] || home)();
+    : (
+        { home, draft, roster, game, stats, table, commissioner }[page] || home
+      )();
   if (data.error)
     view =
       `<p class="warn small">${esc(data.error)} • показаны сохранённые данные</p>` +
@@ -348,6 +408,23 @@ function draw(force = false) {
   timer();
 }
 function timer() {
+  lotteryTick();
+  const countdown = $("#draftCountdown");
+  if (countdown && r?.draftAt) {
+    const seconds = Math.ceil(r.draftAt - (Date.now() + drift) / 1000);
+    const days = Math.floor(seconds / 86400);
+    countdown.textContent =
+      seconds <= 0
+        ? "Ожидаем старта"
+        : (days ? days + " дн. " : "") +
+          [
+            Math.floor(seconds / 3600) % 24,
+            Math.floor(seconds / 60) % 60,
+            seconds % 60,
+          ]
+            .map((k) => String(k).padStart(2, "0"))
+            .join(":");
+  }
   const clock = $("#clock");
   if (!clock || !r) return;
   let seconds = r.deadline
@@ -359,13 +436,298 @@ function timer() {
     String(seconds % 60).padStart(2, "0");
   clock.parentElement.style.setProperty(
     "--progress",
-    (100 * seconds) / r.seconds + "%",
+    Math.min(100, (100 * seconds) / r.seconds) + "%",
   );
   clock.className = "clock " + (seconds < 11 ? "danger" : "");
 }
 function switcher() {
   return `<div class="stack">${data.rooms.map((l) => btn("enter:" + l.code, `<div class="grow cut">${esc(l.name)}<small>Сезон ${l.season} · ${phases[l.stage]} · ${l.count}/${l.n}</small></div>${ic("next")}`, "full ghost")).join("")}
  ${btn("joinform", "Войти по коду", "main")}${data.admin ? btn("createform", ic("plus") + "Создать лигу", "full ghost") : ""}</div>`;
+}
+function contact(i, quiet = false) {
+  const m = r.members[i];
+  if (!m) return "";
+  if (m.bot)
+    return quiet
+      ? ""
+      : '<small class="cpuTag">MEGA Bot · автоуправление</small>';
+  if (!m.username)
+    return quiet
+      ? ""
+      : "<small>" +
+          (m.username == null
+            ? "Логин появится после входа"
+            : "Нет логина Telegram") +
+          "</small>";
+  if (!/^[a-zA-Z0-9_]{1,32}$/.test(m.username)) return "";
+  return `<a class="handle cut" href="https://t.me/${m.username}" target="_blank" rel="noopener noreferrer">@${m.username}</a>`;
+}
+const readyCount = () =>
+  r.members.filter((m) => m.ready).length + "/" + r.members.length;
+function memberRows(manage = false) {
+  return (
+    r.members
+      .map(
+        (m, i) => `<div class="row managerRow">
+    ${badge(i, 34)}<div class="grow"><b class="cut ${i === r.me ? "light" : ""}">${team(i)}${i === r.me ? " · вы" : ""}</b>${contact(i)}</div>
+    ${r.stage === "lobby" ? (m.ready ? '<span class="tag" style="--pos:var(--teal)">Готов</span>' : '<span class="tag">Ждём</span>') : ""}
+    ${manage && r.stage === "season" && !m.bot ? `<b class="light">$${m.budget}</b>` : ""}
+    ${manage && !m.bot && r.stage !== "done" ? btn("manager:" + i, ic("tune"), "square ghost", false, "Управлять командой") : btn("view:" + i, ic("next"), "plain", false, "Состав")}
+  </div>`,
+      )
+      .join("") || empty("Пока никто не вступил")
+  );
+}
+let adminPane = "main",
+  seatOrder = [];
+function commissioner() {
+  if (!r || !data.admin) return home();
+  const lobby = r.stage === "lobby",
+    live = r.stage === "season",
+    finished = r.stage === "done",
+    draftLive = r.stage === "draft";
+  const item = (op, icon, name, detail) =>
+    btn(
+      op,
+      ic(icon) +
+        `<div class="grow"><b>${name}</b><small>${detail}</small></div>` +
+        ic("next"),
+      "adminItem",
+    );
+  const section = (label, body) =>
+    `<div><div class="adminTitle">${label}</div><div class="adminGroup">${body}</div></div>`;
+  const title = `<div class="stack"><div class="between">${btn("page:home", "‹ Лига", "slim ghost")}<strong>Комиссионер</strong>${btn("sync", ic("refresh"), "square ghost", data.syncing, "Обновить NeonSportz")}</div>
+   <div class="hero adminHero"><span class="kicker">${phases[r.stage]} · S${r.season}</span><h2 class="cut">${esc(r.name)}</h2>
+   <div class="trio"><span><strong>${r.members.length}/${r.n}</strong><small>Команды</small></span><span><strong>${lobby ? readyCount() : r.week}</strong><small>${lobby ? "Готовы" : "Неделя"}</small></span><span><strong>${spots(r)}</strong><small>Мест в ПО</small></span></div></div>
+   ${tabs(
+     "adminTab",
+     [
+       ["main", "Настройки"],
+       ["people", "Команды"],
+       ["audit", "Журнал"],
+     ],
+     adminPane,
+   )}`;
+  if (adminPane === "people")
+    return (
+      title +
+      `<div class="box stack">${memberRows(true)}</div><p class="small">Нажмите на логин, чтобы написать в Telegram. Если участник ещё не открывал обновлённое приложение, логин появится при следующем входе.</p></div>`
+    );
+  if (adminPane === "audit")
+    return (
+      title +
+      `<div class="box">${(r.audit || []).map(([time, who, msg]) => `<div class="auditEntry"><small>${new Date(time * 1000).toLocaleString("ru-RU", { timeZone: "Europe/Moscow", dateStyle: "short", timeStyle: "short" })} МСК · ${esc(who)}</small><b>${esc(msg)}</b></div>`).join("") || empty("Пока нет записей. Новые действия появятся здесь.")}</div></div>`
+    );
+  if (finished)
+    return (
+      title +
+      empty("Сезон завершён. Таблица и журнал доступны для просмотра.") +
+      "</div>"
+    );
+  const auto = data.autoAdvance
+    ? "После Advance в Madden"
+    : "Ручное подтверждение";
+  const general =
+    item("leagueName", "room", "Название лиги", esc(r.name)) +
+    (lobby
+      ? item(
+          "format",
+          "table",
+          "Формат лиги",
+          `Недели ${r.start}–${r.end} · ПО ${spots(r)} · FAAB $${r.faab ?? 100}`,
+        ) +
+        item(
+          "access",
+          "roster",
+          "Регистрация",
+          r.lottery
+            ? "Закрыта после жеребьёвки"
+            : r.joinClosed
+              ? "Закрыта"
+              : "Открыта по коду",
+        )
+      : "");
+  const draftOptions =
+    (lobby
+      ? item(
+          "planForm",
+          "bell",
+          "Дата драфта и MEGA Bot",
+          r.draftAt
+            ? moscowParts(r.draftAt).join(" · ") + " МСК"
+            : "Ручной запуск",
+        ) +
+        (r.lottery
+          ? item(
+              "viewLottery",
+              "table",
+              "Итоги жеребьёвки",
+              "Раунд 1 · " + r.lottery.slots.length + " команд",
+            ) +
+            item(
+              "cancelDraw",
+              "close",
+              "Отменить жеребьёвку",
+              "Вернуть прежние настройки",
+            )
+          : item(
+              "drawForm",
+              "star",
+              "Жеребьёвка драфта",
+              "Разыграть первый раунд",
+            ) +
+            item(
+              "order",
+              "draft",
+              "Порядок выбора",
+              r.fixedOrder ? "Задан вручную" : "Случайный при старте",
+            ))
+      : "") + item("seconds", "tune", "Время на выбор", r.seconds + " сек.");
+  const rules =
+    item("advanceMode", "refresh", "Переход недели", auto) +
+    item(
+      "tradeRules",
+      "trade",
+      "Обмены",
+      r.tradeStop
+        ? "Приостановлены"
+        : `До недели ${r.tradeUntil ?? r.end} включительно`,
+    );
+  const draftActions = draftLive
+    ? `<div class="box stack"><div class="between"><div><small>Выбор №${r.picks.length + 1} · ${r.deadline ? "Идёт драфт" : "Пауза"}</small><b>${team(r.turn)}</b></div><b id="clock"></b></div>
+   <div class="actions">${btn(r.deadline ? "pause" : "resume", r.deadline ? "Пауза" : "Продолжить", "primary slim")}${btn("extend", "+30 сек.", "slim ghost")}</div>
+   <div class="actions">${btn("undo", "Отменить пик", "slim ghost", !!r.deadline || !r.picks.some((p) => !r.members[p.team].bot))}${btn("forcePick", "Автопик", "slim ghost", !!r.deadline)}</div>
+   <small>Для отмены последнего выбора или автопика поставьте драфт на паузу.</small></div>`
+    : "";
+  const weekActions = live
+    ? `${advanceStatus()}${controls()}
+    <div class="between"><small>Заявок FAAB · ${r.bidCount ?? 0}</small>${r.manualLock === r.week && !r.feed.done && !r.advanceTo && !r.advanceEvent ? btn("unlock", "Открыть составы", "slim light") : ""}</div>`
+    : "";
+  return (
+    title +
+    draftActions +
+    weekActions +
+    section("Лига", general) +
+    (lobby || draftLive ? section("Драфт", draftOptions) : "") +
+    section("Сезон", rules) +
+    (lobby ? controls() : "") +
+    "</div>"
+  );
+}
+const intBox = (id, val, lo, hi) =>
+  `<input type="number" step="1" id="${id}" min="${lo}" max="${hi}" inputmode="numeric" value="${val}">`;
+const yesNo = (id, v, yes = "Да", no = "Нет") =>
+  sel(
+    id,
+    [
+      [1, yes],
+      [0, no],
+    ],
+    Number(!!v),
+  );
+const numInput = (id) =>
+  $("#" + id).value === "" ? null : Number($("#" + id).value);
+function formatForm() {
+  popup(
+    "Формат лиги",
+    `<div class="actions">${field(
+      "Мест",
+      sel(
+        "cap",
+        [2, 4, 6, 8, 10, 12, 14, 16]
+          .filter((n) => n >= r.members.length)
+          .map((n) => [n, n]),
+        r.n,
+      ),
+    )}${field("В плей-офф", '<div id="spotsBox"></div>')}</div>
+  <div class="actions">${field("Первая неделя", intBox("fromWeek", r.start, 1, 16))}${field("Неделя финала", intBox("endWeek", r.end, 3, 18))}</div>
+  <div id="calendar"></div>
+  ${field("При нечётном числе участников", yesNo("addBot", r.fillBot, "Добавить MEGA Bot", "Ждать ещё одного"))}
+  <div class="actions">${field("Минимум людей", '<div id="minBox"></div>')}${field("Бюджет FAAB", intBox("money", r.faab ?? 100, 0, 1000))}</div>
+  <small>После старта драфта эти настройки фиксируются. Авто — четыре места в плей-офф или два при двух командах.</small>
+  ${btn("saveFormat", "Сохранить", "main")}`,
+  );
+  recalcFormat(true);
+}
+function recalcFormat(rebuild = false) {
+  const n = +$("#cap").value,
+    fill = $("#addBot").value === "1";
+  if (rebuild) {
+    const prev = +($("#poCount")?.value ?? r.playoffTeams ?? 0);
+    $("#spotsBox").innerHTML = sel(
+      "poCount",
+      [0, 2, 4, 6, 8].filter((x) => x <= n).map((x) => [x, x || "Авто"]),
+      prev <= n ? prev : 0,
+    );
+  }
+  const playoffTeams = +$("#poCount").value,
+    start = +$("#fromWeek").value,
+    end = +$("#endWeek").value;
+  const choices = Array.from({ length: n }, (_, i) => i + 1).filter(
+    (x) =>
+      x <= n - Number(fill) &&
+      x >= (n === 2 && fill ? 1 : 2) &&
+      (fill || x % 2 === 0) &&
+      x + (x % 2) >= playoffTeams,
+  );
+  const old = +($("#minimum")?.value ?? r.minHumans ?? r.n);
+  $("#minBox").innerHTML = sel(
+    "minimum",
+    choices.map((n) => [n, n]),
+    choices.includes(old) ? old : choices.at(-1),
+  );
+  const rules = { n, playoffTeams, start, end };
+  const valid =
+    Number.isInteger(start) &&
+    Number.isInteger(end) &&
+    start >= 1 &&
+    start <= 16 &&
+    end <= 18 &&
+    end - start >= 2 &&
+    firstPO(rules) > start;
+  $("#calendar").innerHTML = valid
+    ? seasonStrip(rules)
+    : '<small class="warn">Нужны минимум три недели и хотя бы один тур до плей-офф.</small>';
+  sheet.querySelector('[data-op="saveFormat"]').disabled = !valid;
+}
+function orderForm() {
+  seatOrder = r.members.map((_, i) => i);
+  popup(
+    "Порядок драфта",
+    yesNo("fixed", r.fixedOrder, "Задать вручную", "Случайный при старте") +
+      '<div id="seatList"></div><small>Змейка сохраняется. При ручном порядке новые участники и MEGA Bot добавляются в конец первого раунда.</small>' +
+      btn("saveOrder", "Сохранить", "main"),
+  );
+  showSeats();
+}
+function showSeats() {
+  $("#seatList").innerHTML =
+    $("#fixed").value === "1"
+      ? seatOrder
+          .map(
+            (id, i) =>
+              `<div class="row seatRow"><b class="light">${i + 1}</b><span class="grow cut">${team(id)}</span>${btn("up:" + i, "↑", "slim", !i, "Выше")}${btn("down:" + i, "↓", "slim", i === seatOrder.length - 1, "Ниже")}</div>`,
+          )
+          .join("") || empty("Сначала пригласите участников")
+      : "";
+}
+function managerForm(i) {
+  const t = r.members[i];
+  popup(
+    "Управление командой",
+    contact(i) +
+      field(
+        "Название команды",
+        `<input id="teamName" maxlength="28" value="${esc(t.name)}">`,
+      ) +
+      btn("saveTeam:" + i, "Переименовать", "full light") +
+      (r.stage === "lobby"
+        ? btn("remove:" + i, "Исключить из лобби", "full danger")
+        : "") +
+      (r.stage === "season"
+        ? `<div class="adminTitle">Бюджет FAAB</div>${field("Новый остаток · сейчас $" + t.budget, intBox("cash", t.budget, 0, 1000))}<input id="why" maxlength="100" placeholder="Причина для журнала">${btn("saveBalance:" + i, "Изменить остаток", "full")}<small>Суммы поданных ставок остаются закрытыми.</small>`
+        : ""),
+  );
 }
 function home() {
   const sync = `<div class="between"><div><small>NeonSportz · MEGA · Сезон ${data.season}</small><small>${data.syncing ? "Обновляем…" : new Date(stamp * 1000).toLocaleString("ru-RU")}</small></div>${data.admin ? btn("sync", ic("refresh"), "square", data.syncing, "Обновить") : ""}</div>`;
@@ -379,23 +741,154 @@ function home() {
  <p>Недели ${r.start}–${r.end} · 12 раундов · ${r.seconds} сек. на пик</p>
  ${data.admin ? btn("copy", "Код " + esc(code), "ghost slim") : ""}
  ${own() ? btn("notify", ic("bell") + (r.notify ? "Уведомления вкл." : "Уведомлять в ЛС"), "slim " + (r.notify ? "light" : "ghost")) : ""}</div>
- ${seasonStrip(r)}${studioLinks()}
- ${lobby && r.me < 0 ? btn("joinform:" + code, "Занять место", "main") : ""}
+ ${data.admin ? btn("page:commissioner", ic("tune") + '<span class="grow">Панель комиссионера</span>' + ic("next"), "adminEntry full") : ""}
+ ${r.lottery ? btn("viewLottery", ic("star") + '<span class="grow">Жеребьёвка · первый раунд</span>' + ic("next"), "full drawLink") : ""}
+ ${lobby ? draftCard() : ""}
+ ${own() && r.stage !== "done" ? btn("avatar", badge(r.me, 38) + '<span class="grow cut">' + team(r.me) + "<small>" + (own().badge ? "Изменить аватарку" : "Поставить аватарку") + "</small></span>" + ic("next"), "full avatarBtn") : ""}
+ ${seasonStrip(r)}${rankings.length ? btn("openPower", ic("stats") + '<span class="grow cut">Power Rankings<small>Неделя ' + rankings.at(-1).week + " · " + (own() ? "Ваше место — " + rankings.at(-1).rows.find((x) => x.team === r.me).rank : "№1 · " + team(rankings.at(-1).rows[0].team)) + "</small></span>" + ic("next"), "full avatarBtn") : ""}${studioLinks()}
+ ${advanceStatus()}
+ ${lobby && r.me < 0 ? (r.joinClosed ? '<small class="warn">Регистрация закрыта</small>' : btn("joinform:" + code, "Занять место", "main")) : ""}
  ${data.admin ? controls() : ""}
- <div class="box stack"><h3>Участники</h3>${r.members.map((t, i) => `<div class="row"><b class="small">${i + 1}</b><span class="grow cut ${i === r.me ? "light" : ""}">${team(i)}${i === r.me ? " · вы" : ""}</span>${lobby && data.admin ? btn("remove:" + i, ic("close"), "plain", false, "Исключить") : !lobby ? btn("view:" + i, ic("next"), "plain") : ""}</div>`).join("") || empty("Пришлите код участникам")}</div>
+ <div class="box stack"><div class="between"><h3>Участники</h3>${lobby && r.joinClosed ? '<small class="warn">Регистрация закрыта</small>' : ""}</div>${memberRows()}</div>
  ${lobby && own() ? btn("leave", "Выйти из лиги", "danger") : ""}
  <details><summary>Как играть</summary>
- <p><b>Драфт.</b> За 12 раундов каждый набирает 12 игроков. Порядок случайный, в каждом раунде он разворачивается. При тайм-ауте берётся первый подходящий игрок очереди, затем лучший доступный по ADR.</p>
+ <p><b>Драфт.</b> За 12 раундов каждый набирает 12 игроков. ${r.lottery ? "Порядок определила жеребьёвка" : r.fixedOrder ? "Порядок задан комиссионером" : "Порядок случайный"}. В каждом раунде он разворачивается. При тайм-ауте берётся первый подходящий игрок очереди, затем лучший доступный по ADR.</p>
  <p><b>Состав.</b> В старте QB, два RB, два WR, TE и FLEX (RB, WR или TE). Ещё пять мест в запасе. Лимиты на состав — 2 QB, 6 RB и 4 TE. Вручную выставьте старт до первого матча недели. Травма и BYE не вызывают замену.</p>
- <p><b>Свободные игроки.</b> На сезон даётся 100 виртуальных долларов FAAB. Одновременно можно подать пять закрытых заявок. Выигрывает наибольшая подходящая ставка. При равной ставке решает очередь. Её начальный порядок обратен драфту, после победы команда уходит в конец.</p>
- <p><b>Матчи.</b> Каждую неделю вы играете против одного соперника. Суммируются FP семёрки по статистике MEGA в NeonSportz. До первого матча комиссионер разбирает заявки и закрывает составы, после экспорта всех игр подтверждает итоги.</p>
+ <p><b>Свободные игроки.</b> Бюджет на сезон · $${r.faab ?? 100} FAAB. Одновременно можно подать пять закрытых заявок. Выигрывает наибольшая подходящая ставка. При равной ставке решает очередь. Её начальный порядок обратен драфту, после победы команда уходит в конец.</p>
+ <p><b>Матчи.</b> В регулярке каждую неделю вы играете против одного соперника. Суммируются FP семёрки по статистике MEGA в NeonSportz. До первого матча комиссионер разбирает заявки и закрывает составы. ${data.autoAdvance ? "После Advance и загрузки результатов бот подводит итоги автоматически." : "После экспорта всех игр комиссионер подтверждает итоги."}</p>
  <p><b>Таблица.</b> За победу — 2 очка, за ничью — 1. При равенстве выше команда с большей суммой FP, затем с меньшим числом пропущенных, затем по порядку драфта.</p>
- <p><b>Плей-офф.</b> ${r.n > 2 ? `После недели ${r.end - 2} в полуфиналы выходят четыре лучших. На неделе ${r.end - 1} играют 1–4 и 2–3. Победители встречаются на неделе ${r.end}.` : `На неделе ${r.end} обе команды играют в финале.`} В каждом раунде один матч. При ничьей побеждает команда выше в таблице регулярки.</p></details>${sync}</div>`;
+ <p><b>Плей-офф.</b> ${playoffText()} В каждом раунде один матч. При ничьей побеждает команда выше в таблице регулярки.</p></details>${sync}</div>`;
+}
+const moscowParts = (ts) =>
+  new Date((ts + 3 * 3600) * 1000).toISOString().slice(0, 16).split("T");
+function draftPreview(fill = r.fillBot, min = r.minHumans ?? r.n) {
+  const n = r.members.length,
+    odd = n % 2;
+  if (n < min) return "Нужно ещё участников · " + (min - n);
+  if (odd && !fill) return "Нужен ещё один участник или бот";
+  return odd ? n + " + MEGA Bot · всего " + (n + 1) : n + " команд · без бота";
+}
+function draftCard() {
+  const at = r.draftAt;
+  const [day, time] = at ? moscowParts(at) : ["", ""];
+  return `<section class="box stack draftDate">
+  <div class="between"><b class="kicker">Драфт</b>${data.admin ? btn("planForm", at ? "Изменить" : "Настроить драфт", "slim light") : ""}</div>
+  ${at ? `<div><h2>${day.split("-").reverse().join(".")} · ${time} МСК</h2><strong id="draftCountdown"></strong></div>` : "<b>Старт по команде комиссионера</b>"}
+  <div><b>${draftPreview()}</b><small>Минимум участников · ${r.minHumans ?? r.n} · ${r.fillBot ? "Бот при нечётном числе" : "Без бота"}</small></div>
+  ${r.members.length ? `<div class="between"><b>Готовы · ${readyCount()}</b>${own() ? btn("ready", own().ready ? "Снять отметку" : "Готов к драфту", own().ready ? "slim ghost" : "slim primary") : ""}</div><small>Отметка для связи. На старт драфта не влияет.</small>` : ""}
+  ${r.draftIssue ? `<small class="warn">${esc(r.draftIssue)}</small>` : ""}
+  </section>`;
+}
+function planForm() {
+  const [day, time] = r.draftAt ? moscowParts(r.draftAt) : ["", ""];
+  popup(
+    "Настройки драфта",
+    field(
+      "Старт",
+      sel(
+        "draftMode",
+        [
+          ["manual", "Вручную"],
+          ["auto", "По расписанию"],
+        ],
+        r.draftAt ? "auto" : "manual",
+      ),
+    ) +
+      `<div id="draftDateFields" class="planTimes">${field("Дата", '<input type="date" id="draftDay" value="' + day + '">')}${field("Время · МСК", '<input type="time" id="draftTime" value="' + time + '">')}</div>` +
+      field(
+        "Если участников нечётное число",
+        sel(
+          "draftBot",
+          [
+            [0, "Ждать ещё одного"],
+            [1, "Добавить MEGA Bot"],
+          ],
+          Number(!!r.fillBot),
+        ),
+      ) +
+      '<div id="minimumField"></div><div class="box" id="draftPreview"></div>' +
+      '<small id="draftExplain"></small>' +
+      btn("savePlan", "Сохранить", "main") +
+      (r.draftAt ? btn("unschedule", "Отменить автозапуск", "ghost full") : ""),
+  );
+  refreshPlan(true);
+  if (r.lottery) {
+    $("#draftBot").disabled = true;
+    $("#draftMin").disabled = true;
+    $("#draftExplain").textContent =
+      "Жеребьёвка зафиксировала состав участников. Дату драфта можно изменить.";
+  }
+}
+function refreshPlan(initial = false) {
+  const fill = $("#draftBot").value === "1",
+    schedule = $("#draftMode").value === "auto";
+  $("#draftDateFields").hidden = !schedule;
+  if (initial || !$("#draftMin")) {
+    const min = Math.max(
+      fill && r.n === 2 ? 1 : 2,
+      (r.playoffTeams || 0) - Number(fill),
+    );
+    const choices = Array.from(
+      { length: r.n - min + 1 - Number(fill) },
+      (_, i) => min + i,
+    ).filter((n) => fill || n % 2 === 0);
+    $("#minimumField").innerHTML = field(
+      "Минимум участников без учёта бота",
+      sel(
+        "draftMin",
+        choices.map((n) => [n, n]),
+        initial ? (r.minHumans ?? r.n) : fill ? r.n - 1 : r.n,
+      ),
+    );
+  }
+  const min = +$("#draftMin").value;
+  $("#draftPreview").innerHTML =
+    "<small>Если начать сейчас</small><b>" + draftPreview(fill, min) + "</b>";
+  $("#draftExplain").textContent =
+    (schedule
+      ? "Драфт начнётся в назначенное время или позже, когда соберётся нужное число участников и NeonSportz подтвердит расписание. "
+      : "") +
+    (min < r.n ? "Размер лиги определится при старте. " : "") +
+    (fill
+      ? "MEGA Bot занимает одно место, выбирает по ADR и выставляет старт по прогнозам. В обменах и торгах FAAB он не участвует."
+      : "");
+}
+function savePlan() {
+  let at = 0;
+  if ($("#draftMode").value === "auto") {
+    const day = $("#draftDay").value,
+      time = $("#draftTime").value;
+    if (!day || !time) return say("Укажите дату и время по Москве");
+    at = Date.parse(day + "T" + time + "+03:00") / 1000;
+    if (!Number.isInteger(at) || at <= (Date.now() + drift) / 1000)
+      return say("Укажите время в будущем по Москве");
+  }
+  return load("plan", {
+    draftAt: at,
+    fillBot: $("#draftBot").value === "1",
+    minHumans: +$("#draftMin").value,
+  });
+}
+function advanceStatus() {
+  if (!data.autoAdvance || r.stage !== "season") return "";
+  const pending = r.advanceTo || r.advanceEvent;
+  const outcome =
+    r.week === r.end ? "определит чемпиона" : "откроет неделю " + (r.week + 1);
+  const status = pending
+    ? r.waitingFor || "проверяем данные NeonSportz"
+    : "после Advance в Madden и загрузки статистики бот " + outcome;
+  return `<div class="box"><b class="${pending ? "warn" : "light"}">${pending ? "Advance получен" : "Автопереход включён"}</b><small>Неделя ${r.week} · ${esc(status)}</small></div>`;
 }
 function controls() {
   let buttons = "";
   if (r.stage === "lobby")
-    buttons = btn("start", "Начать драфт", "main", r.members.length !== r.n);
+    buttons = btn(
+      "start",
+      r.draftAt ? "Начать сейчас" : "Начать драфт",
+      r.draftAt ? "full ghost" : "main",
+      r.members.length < (r.minHumans ?? r.n) ||
+        (r.members.length % 2 && !r.fillBot),
+    );
   if (r.stage === "draft")
     buttons = btn(
       r.deadline ? "pause" : "resume",
@@ -408,8 +901,8 @@ function controls() {
         btn("lock", "Закрыть составы", "main")
       : btn(
           "finish",
-          "Подтвердить итоги недели",
-          "main",
+          data.autoAdvance ? "Подтвердить вручную" : "Подтвердить итоги недели",
+          data.autoAdvance ? "full ghost" : "main",
           !(r.feed.done && r.feed.done === r.feed.total),
         );
   return buttons
@@ -422,7 +915,7 @@ function draft() {
   const seats = Array.from({ length: Math.min(7, n * 12 - k) }, (_, j) => {
     const i = k + j,
       t = Math.floor(i / n) % 2 ? n - 1 - (i % n) : i % n;
-    return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${Math.floor(i / n) + 1}.${String((i % n) + 1).padStart(2, "0")}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${team(t)}</div></div>`;
+    return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${Math.floor(i / n) + 1}.${String((i % n) + 1).padStart(2, "0")}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${badge(t, 18)} ${team(t)}</div></div>`;
   }).join("");
   const last = r.picks.at(-1);
   return `<div class="hero between"><div class="grow"><div class="kicker"><i class="dot"></i>Раунд ${Math.floor(k / n) + 1}/12 &nbsp; · &nbsp; Пик ${k + 1}</div>
@@ -442,7 +935,7 @@ function draft() {
  ${pane === "depth" ? depthView() : pane === "board" ? board() : pane === "queue" ? (r.queue?.length ? '<p class="small">При автопике приоритет сверху вниз</p>' + r.queue.map((id) => playerRow(by[id])).join("") : empty("Нажмите звезду рядом с игроком, чтобы поставить его в очередь.")) : picker()}`;
 }
 function board() {
-  return `<div class="scroll"><table><thead><tr><th>R</th>${r.members.map((t, i) => `<th class="${i === r.me ? "light" : ""}">${team(i)}</th>`).join("")}</tr></thead><tbody>
+  return `<div class="scroll"><table><thead><tr><th>R</th>${r.members.map((t, i) => `<th class="${i === r.me ? "light" : ""}">${badge(i, 22)} ${team(i)}</th>`).join("")}</tr></thead><tbody>
  ${Array.from(
    { length: 12 },
    (_, i) =>
@@ -787,7 +1280,7 @@ function filterSheet() {
  <div class="pickbar">${btn("filterReset", "Сбросить", "ghost")}<button class="main" data-op="filterApply" id="applyFilters"></button></div>`);
   previewCount();
 }
-function badges() {
+function filterBadges() {
   const fields = filterOptions();
   return `<div class="chips">${Object.entries(criteria)
     .map(([k, v]) => {
@@ -813,7 +1306,7 @@ function picker() {
    ],
    prev ? 1 : 0,
  )}</div></div>
- ${count ? badges() : ""}
+ ${count ? filterBadges() : ""}
  <div id="list">${rows()}</div>`;
 }
 function rows() {
@@ -928,14 +1421,15 @@ function roster() {
     r.members.map((m, i) => [i, m.name]),
     teamView,
   )}
- <div class="between"><h2>${r.stage === "draft" ? "Выбрано " + t.roster.length + "/12" : labelWeek()}</h2><b class="light">${num(r.points[teamView])} FP</b></div>
+ <div class="row rosterHead">${badge(teamView, 54)}<div class="grow cut">${contact(teamView)}</div>${r.me === teamView && r.stage !== "done" ? btn("avatar", "Аватарка", "slim ghost") : ""}</div>
+ <div class="between"><h2>${t.bye ? "Сразу в полуфинале" : r.stage === "draft" ? "Выбрано " + t.roster.length + "/12" : labelWeek()}</h2><b class="light">${num(r.points[teamView])} FP</b></div>
  ${
    extras
      ? `<div class="box stack">${budgetPanel()}
  <small>${chosen ? "Теперь выберите второго игрока для перестановки" : "Сменить игрока — нажмите ⇄ в двух строках"}</small></div>`
      : ""
  }
- ${canPlay() && openWeek() ? tradeCards() + btn("market", "Витрина обменов", "full ghost") : ""}
+ ${canPlay() && openWeek() ? tradeCards() + (r.trading === false ? '<small class="warn">Обмены закрыты</small>' : btn("market", "Витрина обменов", "full ghost")) : ""}
  <div>${lines || empty("Состав появится после первых пиков")}</div></div>`;
 }
 function game() {
@@ -955,6 +1449,7 @@ function game() {
     );
   }
   return `<div class="stack">${r.stage === "done" ? `<div class="hero"><span class="kicker">Чемпион MEGA Fantasy</span><h1>${team(r.champion)}</h1></div>` : ""}
+ ${history < 0 && own()?.bye ? '<div class="box light">Вы пропускаете этот раунд. Ваша команда уже в полуфинале.</div>' : ""}
  <div class="actions">${sel("history", [...(r.stage !== "done" ? [[-1, labelWeek()]] : []), ...r.results.map((x, i) => [i, "Неделя " + x.week])], history < 0 && r.stage === "done" ? r.results.length - 1 : history)}
  ${
    result.pairs.length < 2
@@ -969,7 +1464,8 @@ function game() {
        )
  }</div>
  <div class="hero stack"><div class="kicker center">${history >= 0 || r.stage === "done" ? "Итог" : r.locked ? "Составы закрыты" : "Составы открыты"}</div>
- <div class="match"><div><b class="cut" style="display:block">${team(a)}</b><div class="clock ${points[a] > points[b] ? "light" : ""}">${num(points[a])}</div></div><b class="small">VS</b><div><b class="cut" style="display:block">${team(b)}</b><div class="clock ${points[b] > points[a] ? "light" : ""}">${num(points[b])}</div></div></div>
+ <div class="match"><div>${badge(a, 46)}<b class="cut" style="display:block">${team(a)}</b><div class="clock ${points[a] > points[b] ? "light" : ""}">${num(points[a])}</div></div><b class="small">VS</b><div>${badge(b, 46)}<b class="cut" style="display:block">${team(b)}</b><div class="clock ${points[b] > points[a] ? "light" : ""}">${num(points[b])}</div></div></div>
+ ${contact(a, true) || contact(b, true) ? `<div class="between gameContacts"><div>${contact(a, true)}</div><div>${contact(b, true)}</div></div>` : ""}
  ${forecastMatch(a, b)}
  ${history < 0 && r.stage !== "done" ? `<div class="center small">NeonSportz · ${r.feed.done || 0} из ${r.feed.total || "—"} матчей · ${r.feed.stamp ? new Date(r.feed.stamp * 1000).toLocaleTimeString("ru-RU") : ""}</div>` : ""}</div>
  <div>${Array.from({ length: 7 }, (_, i) => `<div class="lineup">${side(a, i)}<div class="center">${tag(slot(i))}</div>${side(b, i)}</div>`).join("")}</div>
@@ -981,12 +1477,14 @@ function table() {
     "tabLeague",
     [
       ["ranks", "Таблица"],
+      ["power", "Power"],
       ["po", "Плей-офф"],
       ["max", "Max PF"],
       ["reports", "Итоги"],
     ],
     tablePane,
   )}`;
+  if (tablePane === "power") return header + powerPage();
   if (tablePane !== "ranks")
     return (
       header +
@@ -1008,7 +1506,7 @@ function table() {
             : empty("Итоги появятся после первой недели"))
     );
   return `${header}<div class="stack"><div class="scroll"><table><tr><th>Команда</th><th>В–П–Н</th><th>Очки</th><th>Против</th></tr>
- ${r.table.map((row, i) => `<tr class="${row.team === r.me ? "light" : ""}"><td>${btn("view:" + row.team, i + 1 + ". " + team(row.team), "plain")}</td><td>${row.w}–${row.l}–${row.d}</td><td>${num(row.pf)}</td><td>${num(row.pa)}</td></tr>`).join("")}</table></div>
+ ${r.table.map((row, i) => `<tr class="${row.team === r.me ? "light" : ""}"><td>${btn("view:" + row.team, i + 1 + ". " + badge(row.team, 24) + team(row.team), "plain")}</td><td>${row.w}–${row.l}–${row.d}</td><td>${num(row.pf)}</td><td>${num(row.pa)}</td></tr>`).join("")}</table></div>
  <p class="small">Регулярка до ${firstPO(r) - 1}-й недели. Плей-офф с ${firstPO(r)}-й. Финал — неделя ${r.end}.</p>
  ${r.picks.length ? "<details><summary>Драфтборд</summary>" + board() + "</details>" : ""}<h3>Сделки</h3>${r.log.map((x) => `<div class="box">${esc(x)}</div>`).join("") || empty("Пока нет сделок")}</div>`;
 }
@@ -1146,7 +1644,12 @@ function renderProfile() {
         "main",
         !mine(),
       );
-  if (openWeek() && canPlay() && i === r.me)
+  if (
+    openWeek() &&
+    canPlay() &&
+    i === r.me &&
+    (r.trading !== false || listed(p))
+  )
     actions = btn(
       (listed(p) ? "unlist:" : "tradeBlock:") + p.id,
       listed(p) ? "Снять с обмена" : "Выставить на обмен",
@@ -1157,7 +1660,10 @@ function renderProfile() {
     canPlay() &&
     i !== r.me &&
     !p.inactive &&
-    (i < 0 || r.pairs.flat().includes(i))
+    (i < 0 ||
+      (r.trading !== false &&
+        !r.members[i].bot &&
+        (r.members[i].bye || r.pairs.flat().includes(i))))
   )
     actions = btn(
       "deal:" + p.id,
@@ -1210,6 +1716,7 @@ function confirmOp(op, title, desc) {
   popup(title, "<p>" + desc + "</p>" + btn("ok:" + op, "Подтвердить", "main"));
 }
 document.addEventListener("input", (e) => {
+  if (["fromWeek", "endWeek"].includes(e.target.id)) recalcFormat();
   if (e.target.id === "compareQuery") compareSearch();
   if (e.target.id === "mockSearch") mockRows();
   if (["start", "end"].includes(e.target.id)) timePreview();
@@ -1220,6 +1727,11 @@ document.addEventListener("input", (e) => {
   }
 });
 document.addEventListener("change", (e) => {
+  if (e.target.id === "powerPeriod") {
+    powerWeek = Number(e.target.value);
+    draw(true);
+    return;
+  }
   let x = e.target.value;
   if (filterDraft && e.target.id.startsWith("filter-")) {
     const id = e.target.id.slice(7);
@@ -1229,6 +1741,22 @@ document.addEventListener("change", (e) => {
     return;
   }
   switch (e.target.id) {
+    case "cap":
+    case "poCount":
+    case "addBot":
+      recalcFormat(e.target.id === "cap");
+      return;
+    case "fixed":
+      showSeats();
+      return;
+    case "draftBot":
+      $("#minimumField").innerHTML = "";
+      refreshPlan();
+      return;
+    case "draftMin":
+    case "draftMode":
+      refreshPlan();
+      return;
     case "mockN":
       mockSeats();
       return;
@@ -1274,6 +1802,16 @@ document.addEventListener("change", (e) => {
   draw(true);
 });
 document.addEventListener("click", async (e) => {
+  const handle = e.target.closest("a.handle");
+  if (handle && tg?.openTelegramLink) {
+    try {
+      tg.openTelegramLink(handle.href);
+      e.preventDefault();
+      return;
+    } catch {
+      /* Leave the regular t.me link available on older clients. */
+    }
+  }
   const button = e.target.closest("button[data-op]");
   if (!button || button.disabled) return;
   const [op, v, w] = button.dataset.op.split(":");
@@ -1367,18 +1905,199 @@ document.addEventListener("click", async (e) => {
     case "close":
       closeModal();
       return;
+    case "ready":
+      return load("ready", { ready: !own().ready, draftAt: r.draftAt || 0 });
+    case "adminTab":
+      adminPane = v;
+      break;
+    case "leagueName":
+      popup(
+        "Название лиги",
+        `<input id="leagueTitle" maxlength="28" value="${esc(r.name)}">` +
+          btn("saveName", "Сохранить", "main"),
+      );
+      return;
+    case "saveName":
+      return load("leagueName", { name: $("#leagueTitle").value });
+    case "manager":
+      managerForm(+v);
+      return;
+    case "saveTeam":
+      return load("renameTeam", { team: +v, name: $("#teamName").value });
+    case "saveBalance":
+      return load("balance", {
+        team: +v,
+        amount: numInput("cash"),
+        reason: $("#why").value,
+      });
+    case "format":
+      if (r.lottery)
+        return say("Для смены формата сначала отмените жеребьёвку");
+      formatForm();
+      return;
+    case "saveFormat":
+      return load("format", {
+        n: numInput("cap"),
+        start: numInput("fromWeek"),
+        end: numInput("endWeek"),
+        playoffTeams: numInput("poCount"),
+        minHumans: numInput("minimum"),
+        fillBot: !!numInput("addBot"),
+        faab: numInput("money"),
+      });
+    case "access":
+      if (r.lottery) return say("Для регистрации сначала отмените жеребьёвку");
+      popup(
+        "Регистрация",
+        field(
+          "Вступление по коду",
+          yesNo("joinState", !r.joinClosed, "Разрешить", "Приостановить"),
+        ) +
+          "<small>Текущие участники сохранят места.</small>" +
+          btn("saveAccess", "Сохранить", "main"),
+      );
+      return;
+    case "saveAccess":
+      return load("access", { enabled: !!numInput("joinState") });
+    case "advanceMode":
+      popup(
+        "Переход недели",
+        data.autoAvailable === false
+          ? "<p>Автопереход выключен в настройках сервера. Для включения уберите FANTASY_AUTO_ADVANCE=0 и перезапустите бота.</p>"
+          : field(
+              "Для этой лиги",
+              yesNo(
+                "advancePref",
+                data.autoAdvance,
+                "Автоматически",
+                "Вручную",
+              ),
+            ) +
+              "<p>После включения бот проверит NeonSportz и закроет прошедшие недели с полной статистикой. Закрытые результаты фиксируются.</p>" +
+              btn("saveAdvance", "Сохранить", "main"),
+      );
+      return;
+    case "saveAdvance":
+      return load("advanceMode", { enabled: !!numInput("advancePref") });
+    case "tradeRules":
+      popup(
+        "Обмены",
+        field(
+          "Приём и создание предложений",
+          yesNo("enableTrades", !r.tradeStop, "Разрешить", "Приостановить"),
+        ) +
+          field(
+            "Последняя неделя обменов включительно",
+            sel(
+              "tradeDeadline",
+              Array.from({ length: r.end - r.start + 1 }, (_, i) => [
+                i + r.start,
+                "Неделя " + (i + r.start),
+              ]),
+              r.tradeUntil ?? r.end,
+            ),
+          ) +
+          "<small>Приостановка сохраняет открытые предложения до блокировки составов или разбора заявок. На FAAB это не влияет.</small>" +
+          btn("saveTrades", "Сохранить", "main"),
+      );
+      return;
+    case "saveTrades":
+      return load("tradeRules", {
+        enabled: !!numInput("enableTrades"),
+        until: numInput("tradeDeadline"),
+      });
+    case "seconds":
+      popup(
+        "Время на выбор",
+        field("От 15 до 180 секунд", intBox("turnLimit", r.seconds, 15, 180)) +
+          "<small>Изменения вступят в силу со следующего выбора.</small>" +
+          btn("saveSeconds", "Сохранить", "main"),
+      );
+      return;
+    case "saveSeconds":
+      return load("seconds", { seconds: numInput("turnLimit") });
+    case "order":
+      orderForm();
+      return;
+    case "up":
+    case "down": {
+      const a = +v,
+        b = a + (op === "up" ? -1 : 1);
+      if (b >= 0 && b < seatOrder.length)
+        [seatOrder[a], seatOrder[b]] = [seatOrder[b], seatOrder[a]];
+      showSeats();
+      return;
+    }
+    case "saveOrder":
+      return load("order", { order: seatOrder, fixed: !!numInput("fixed") });
+    case "extend":
+      return load("extend");
+    case "forcePick":
+      confirmOp(
+        op,
+        "Сделать автопик?",
+        team(r.turn) +
+          " получит первого подходящего игрока из очереди или по ADR. Если это последний ход, драфт завершится.",
+      );
+      return;
+    case "undo": {
+      const last = [...r.picks].reverse().find((p) => !r.members[p.team].bot);
+      if (last)
+        confirmOp(
+          op,
+          "Вернуть ход?",
+          team(last.team) +
+            " снова выберет игрока. " +
+            esc(by[last.id].name) +
+            " и последующие пики MEGA Bot вернутся в пул. Драфт останется на паузе.",
+        );
+      return;
+    }
+    case "unlock":
+      confirmOp(
+        op,
+        "Открыть составы?",
+        "Убедитесь, что никто ещё не начал игру. Ранее отменённые заявки и предложения восстановить нельзя.",
+      );
+      return;
+    case "planForm":
+      planForm();
+      return;
+    case "savePlan":
+      return savePlan();
+    case "unschedule":
+      return load("plan", {
+        draftAt: 0,
+        fillBot: !!r.fillBot,
+        minHumans: r.minHumans ?? r.n,
+      });
     case "start":
       confirmOp(
         "start",
         "Начать драфт?",
-        "Порядок участников определится случайно. Таймер запустится сразу.",
+        draftPreview() +
+          ". Подтвердили готовность · " +
+          readyCount() +
+          (r.lottery
+            ? ". Первый раунд по итогам жеребьёвки."
+            : r.fixedOrder
+              ? ". Порядок задан вручную. Таймер запустится сразу."
+              : ". Порядок участников определится случайно. Таймер запустится сразу."),
       );
       return;
     case "remove":
-      confirmOp("remove:" + v, "Убрать команду?", team(+v));
+      confirmOp(
+        "remove:" + v,
+        "Убрать команду?",
+        team(+v) + (r.lottery ? " · Жеребьёвка будет отменена." : ""),
+      );
       return;
     case "leave":
-      confirmOp("leave", "Выйти из лиги?", esc(r.name));
+      confirmOp(
+        "leave",
+        "Выйти из лиги?",
+        esc(r.name) + (r.lottery ? " · Жеребьёвка будет отменена." : ""),
+      );
       return;
     case "waivers":
       confirmOp(
@@ -1398,7 +2117,8 @@ document.addEventListener("click", async (e) => {
       confirmOp(
         "close",
         "Завершить неделю?",
-        "Очки зафиксируются в истории, изменения в Neon больше не повлияют на результат.",
+        (r.waitingFor ? "Внимание, " + esc(r.waitingFor) + ". " : "") +
+          "Очки зафиксируются в истории, изменения в Neon больше не повлияют на результат.",
       );
       return;
     case "ok":
@@ -1585,6 +2305,47 @@ document.addEventListener("click", async (e) => {
       goto("stats");
       pane = "watch";
       break;
+    case "viewLottery":
+      return showLottery();
+    case "drawForm":
+      return lotteryConfirm();
+    case "lottery":
+      return load("lottery");
+    case "cancelDraw":
+      return confirmOp(
+        "cancelDraw",
+        "Отменить жеребьёвку?",
+        "Результат сбросится. Вернутся прежние настройки регистрации и порядка выбора. Если назначен автозапуск, он останется активным.",
+      );
+    case "skipDraw":
+      $("#lotteryStage").dataset.start = 0;
+      return lotteryTick();
+    case "replayDraw":
+      return showLottery(true);
+    case "avatar":
+      return avatarForm();
+    case "chooseAvatar":
+      return $("#badgeFile").click();
+    case "saveAvatar":
+      return load("avatar", {
+        photo: $("#cropImage").toDataURL("image/jpeg", 0.88).split(",")[1],
+      });
+    case "removeAvatar":
+      return load("avatar", { photo: null });
+    case "openPower":
+      goto("table");
+      powerWeek = 0;
+      tablePane = "power";
+      break;
+    case "powerRules":
+      return powerRules();
+    case "powerInfo":
+      return powerInfo(+v);
+    case "viewPower":
+      closeModal();
+      goto("roster");
+      teamView = +v;
+      break;
     case "tabLeague":
       tablePane = v;
       break;
@@ -1660,14 +2421,42 @@ const estimates = (p) =>
   scout?.estimates?.[p.id] || [null, null, [], "unknown"];
 const teamOpp = (p) => scout?.opponents?.[p.team] || "";
 const defense = (p) => scout?.ranks?.[p.pos]?.[teamOpp(p).split(" ").at(-1)];
-const canPlay = () => own() && r.pairs.some((pair) => pair.includes(r.me));
+const canPlay = () =>
+  own() && (own().bye || r.pairs.some((pair) => pair.includes(r.me)));
 const listed = (p) => r?.members[owner(p.id)]?.block?.[p.id] !== undefined;
 const numPct = (pf, m) =>
   m > 0 && pf >= 0 ? Math.round((pf * 100) / m) + "%" : "—";
-const firstPO = (s) => s.end - (s.n > 2 ? 1 : 0);
+const spots = (s) => s.playoffTeams || Math.min(s.n, 4);
+const firstPO = (s) => s.end - (spots(s) > 4 ? 2 : spots(s) > 2 ? 1 : 0);
+function playoffText() {
+  const n = spots(r),
+    po = firstPO(r);
+  const explain =
+    n === 6
+      ? " Два лидера проходят сразу в полуфинал."
+      : n === 4
+        ? " В полуфиналах играют 1–4 и 2–3."
+        : n === 2
+          ? " Две лучшие команды играют в финале."
+          : "";
+  return `После недели ${po - 1} в плей-офф выходят ${n} ${n <= 4 ? "команды" : "команд"}.${explain} Финал на неделе ${r.end}.`;
+}
 function seasonStrip(s) {
-  const po = firstPO(s);
-  return `<div class="seasonline">${[["Регулярка", s.start + "–" + (po - 1), s.week < po], ...(s.n > 2 ? [["Полуфиналы", po, s.week === po]] : []), ["Финал", s.end, s.week === s.end]].map(([k, v, on]) => `<div class="${on ? "now" : ""}"><small>${k}</small><b>${v}</b></div>`).join("")}</div>`;
+  const n = spots(s),
+    po = firstPO(s);
+  const dates = [
+    [
+      "Регулярка",
+      s.start == po - 1 ? s.start : s.start + "–" + (po - 1),
+      s.week < po,
+    ],
+    ...(n > 4 ? [["1/4 финала", po, s.week === po]] : []),
+    ...(n > 2
+      ? [[n > 4 ? "1/2 финала" : "Полуфиналы", s.end - 1, s.week === s.end - 1]]
+      : []),
+    ["Финал", s.end, s.week === s.end],
+  ];
+  return `<div class="seasonline">${dates.map(([k, v, on]) => `<div class="${on ? "now" : ""}"><small>${k}</small><b>${v}</b></div>`).join("")}</div>`;
 }
 function matchupInfo(p) {
   const opp = teamOpp(p),
@@ -1765,25 +2554,35 @@ function forecastHelp() {
 function bracket() {
   const seeds = r.table.map((x) => x.team),
     po = firstPO(r),
-    semis = r.results.find((x) => x.week === po),
-    final = r.results.find((x) => x.week === r.end);
-  const preview = r.week < po;
-  const place = seeds.indexOf(r.me) + 1;
-  const qualified = place > 0 && place <= Math.min(4, r.n);
+    n = spots(r),
+    preview = r.week < po;
+  const place = seeds.indexOf(r.me) + 1,
+    qualified = place > 0 && place <= n;
   const position =
-    r.me < 0 || !preview
+    !place || !preview
       ? ""
       : `<div class="between"><b>Ваше место · ${place} из ${r.n}</b><span class="${qualified ? "light" : "warn"}">${qualified ? "В зоне плей-офф" : "Вне зоны плей-офф"}</span></div>`;
-  function round(a, b, result) {
-    return `<div class="box series">${[a, b].map((i) => `<div class="between ${result?.winners.includes(i) ? "light" : ""}"><span class="cut">${i == null ? "Победитель полуфинала" : seeds.indexOf(i) + 1 + ". " + team(i) + (i === r.me ? ' <b class="light">· вы</b>' : "")}</span><b>${i == null ? "" : result ? num(result.points[i]) : ""}</b></div>`).join("")}</div>`;
+  function round(week, title, initial, count) {
+    const x = r.results.find((item) => item.week === week),
+      current = r.stage === "season" && r.week === week;
+    const pairs =
+      x?.pairs ||
+      (current ? r.pairs : initial) ||
+      Array.from({ length: count }, () => [null, null]);
+    return `<h3>${title} · нед. ${week}</h3>${pairs.map((pair) => `<div class="box series">${pair.map((i) => `<div class="between ${x?.winners.includes(i) ? "light" : ""}"><span class="cut">${i == null ? "Соперник определится позже" : seeds.indexOf(i) + 1 + ". " + team(i) + (i === r.me ? ' <b class="light">· вы</b>' : "")}</span><b>${i == null ? "" : x ? num(x.points[i]) : current ? num(r.points[i]) : ""}</b></div>`).join("")}</div>`).join("")}`;
   }
-  return `<div class="stack">${seasonStrip(r)}
- <p>${r.n > 2 ? `После закрытия недели ${po - 1} в полуфиналы выходят четыре лучших команды.` : "Обе команды играют финал."} При ничьей в ПО побеждает команда, которая выше в таблице регулярки.</p>
- ${position}
- ${preview ? '<div class="pill warn">Предварительная сетка по текущей таблице</div>' : ""}
- ${r.n > 2 ? `<h3>Полуфиналы · нед. ${po}</h3>${round(seeds[0], seeds[3], semis)}${round(seeds[1], seeds[2], semis)}` : ""}
- <h3>Финал · нед. ${r.end}</h3>${round(...(r.n === 2 ? [0, 1] : semis?.winners || [null, null]), final)}
- ${final ? `<h2 class="light">Чемпион · ${team(r.champion)}</h2>` : ""}</div>`;
+  const first = n === 6 ? seeds.slice(2, n) : seeds.slice(0, n);
+  const pairs = Array.from({ length: Math.floor(first.length / 2) }, (_, i) => [
+    first[i],
+    first.at(-i - 1),
+  ]);
+  return `<div class="stack">${seasonStrip(r)}<p>${playoffText()} ${n > 4 ? "В полуфинале лучший по посеву играет с худшим из оставшихся. " : ""}При ничьей побеждает команда выше в таблице регулярки.</p>
+  ${position}${preview ? '<div class="pill warn">Предварительная сетка по текущей таблице</div>' : ""}
+  ${n === 6 ? `<div class="box"><small>Сразу в полуфинале</small>${team(seeds[0])} · ${team(seeds[1])}</div>` : ""}
+  ${n > 4 ? round(po, "Четвертьфиналы", pairs, n === 6 ? 2 : 4) : ""}
+  ${n > 2 ? round(r.end - 1, "Полуфиналы", n === 4 ? pairs : null, 2) : ""}
+  ${round(r.end, "Финал", n === 2 ? pairs : null, 1)}
+  ${r.stage === "done" ? `<h2 class="light">Чемпион · ${team(r.champion)}</h2>` : ""}</div>`;
 }
 function efficiency() {
   const results = r.results.filter((x) => x.maximum);
@@ -1845,6 +2644,8 @@ async function archive() {
 }
 
 function marketList() {
+  if (r?.trading === false)
+    return empty("Обмены закрыты. Свободные игроки доступны через FAAB.");
   const available = players.filter((p) => listed(p));
   return `<div class="stack"><p class="small">Выставить игрока можно через профиль в своём составе.</p>
  ${
@@ -1872,7 +2673,7 @@ function tradeCards() {
  <div><small>${team(x.src)} отдаёт</small><b>${namesOf(x.give)}</b></div>
  <div><small>${team(x.dst)} отдаёт</small><b>${namesOf(x.get)}</b></div>
  ${x.drop ? `<span class="warn">Отчисление · ${namesOf(x.drop)}</span>` : ""}
- <div class="actions">${x.dst === r.me ? btn("accept:" + x.key, "Принять", "primary slim") + btn("counter:" + x.key, "Встречное", "slim") : ""}${btn("reject:" + x.key, "Отказ", "slim")}</div></div>`,
+ <div class="actions">${x.dst === r.me && r.trading !== false ? btn("accept:" + x.key, "Принять", "primary slim") + btn("counter:" + x.key, "Встречное", "slim") : ""}${btn("reject:" + x.key, "Отказ", "slim")}</div></div>`,
     )
     .join("");
 }
@@ -2145,6 +2946,250 @@ function mockRows() {
     empty("Нет подходящих игроков. Проверьте позицию и свободные места.");
 }
 
+let badges = {},
+  rankings = [],
+  powerStamp = "",
+  powerWeek = 0;
+function badge(i, size = 36) {
+  const m = r.members[i] || { name: "MEGA Bot", bot: true };
+  const image = badges[m.badge];
+  const initials = m.bot
+    ? "MB"
+    : m.name
+        .split(" ")
+        .slice(0, 2)
+        .map((p) => Array.from(p)[0])
+        .join("")
+        .toUpperCase();
+  const tone = Array.from(m.name).reduce(
+    (a, c) => (a * 31 + c.codePointAt(0)) % 360,
+    0,
+  );
+  return `<span aria-hidden="true" class="teamBadge" style="--diameter:${size}px;--tone:${tone}">${image ? `<img alt="" src="data:image/jpeg;base64,${image}">` : esc(initials)}</span>`;
+}
+function avatarForm() {
+  if (!own() || r.stage === "done") return;
+  popup(
+    "Аватарка команды",
+    `
+    <div class="avatarPreview">${badge(r.me, 116)}<b>${team(r.me)}</b></div>
+    <input id="badgeFile" type="file" accept="image/jpeg,image/png,image/webp" hidden>
+    ${btn("chooseAvatar", "Выбрать фото", "full ghost")}
+    <small>JPG, PNG или WebP до 12 МБ. Участники лиги и комиссионеры увидят только обрезанное фото.</small>
+    <div id="cropPanel" hidden><canvas id="cropImage" width="256" height="256"></canvas>
+    <label>Масштаб<input id="cropScale" type="range" min="1" max="4" value="1" step="0.01"></label>
+    <small>Перетащите фото внутри круга, чтобы выбрать фрагмент.</small>
+    ${btn("saveAvatar", "Сохранить аватарку", "main")}</div>
+    ${own().badge ? btn("removeAvatar", "Убрать аватарку", "plain danger") : ""}`,
+  );
+  const input = $("#badgeFile"),
+    canvas = $("#cropImage"),
+    panel = $("#cropPanel"),
+    scale = $("#cropScale");
+  let source,
+    start,
+    x = 0,
+    y = 0,
+    seq = 0;
+  function paint() {
+    if (!source) return;
+    const k =
+      (256 * Math.max(1, +scale.value)) / Math.min(source.width, source.height);
+    const w = source.width * k,
+      h = source.height * k;
+    x = Math.max(128 - w / 2, Math.min(w / 2 - 128, x));
+    y = Math.max(128 - h / 2, Math.min(h / 2 - 128, y));
+    const ctx = canvas.getContext("2d");
+    ctx.fillStyle = "#111e35";
+    ctx.fillRect(0, 0, 256, 256);
+    ctx.drawImage(source, 128 + x - w / 2, 128 + y - h / 2, w, h);
+  }
+  input.onchange = () => {
+    const file = input.files[0];
+    if (!file) return;
+    const job = ++seq;
+    input.value = "";
+    if (
+      !["image/jpeg", "image/png", "image/webp"].includes(file.type) ||
+      file.size > 12 * 1024 * 1024
+    )
+      return say("Выберите JPG, PNG или WebP до 12 МБ");
+    const reader = new FileReader(),
+      img = new Image();
+    reader.onerror = img.onerror = () => {
+      if (job === seq && input.isConnected) say("Не удалось открыть фото");
+    };
+    img.onload = () => {
+      if (job !== seq || !sheet.open || !input.isConnected) return;
+      if (
+        img.width * img.height > 50_000_000 ||
+        !Math.min(img.width, img.height)
+      )
+        return say("Выберите фото меньшего размера");
+      source = img;
+      x = y = 0;
+      scale.value = 1;
+      panel.hidden = false;
+      $(".avatarPreview").hidden = true;
+      paint();
+    };
+    reader.onload = () => {
+      if (job === seq) img.src = reader.result;
+    };
+    reader.readAsDataURL(file);
+  };
+  scale.oninput = paint;
+  canvas.onpointerdown = (e) => {
+    if (!e.isPrimary) return;
+    canvas.setPointerCapture(e.pointerId);
+    start = { x, y, px: e.clientX, py: e.clientY, id: e.pointerId };
+  };
+  canvas.onpointermove = (e) => {
+    if (!start || e.pointerId !== start.id) return;
+    const ratio = 256 / canvas.clientWidth;
+    x = start.x + (e.clientX - start.px) * ratio;
+    y = start.y + (e.clientY - start.py) * ratio;
+    paint();
+  };
+  canvas.onlostpointercapture = () => {
+    start = null;
+  };
+}
+function lotteryConfirm() {
+  if (r.lottery) return showLottery();
+  const ok =
+    r.members.length >= (r.minHumans ?? r.n) &&
+    (r.members.length % 2 === 0 || r.fillBot);
+  popup(
+    "Жеребьёвка драфта",
+    `<div class="lotteryBanner"><span class="kicker">MEGA • Draft Lottery</span><h2>${draftPreview()}</h2></div>
+  <p>${ok ? "У всех одинаковые шансы на первый пик. Регистрация закроется. Сервер определит порядок один раз. Вся лига увидит результаты от последнего места до первого." : "Соберите минимум участников. Если вас нечётное число, включите MEGA Bot в настройках драфта."}</p>
+  ${ok ? "<small>Драфт идёт змейкой. Жеребьёвка не меняет время запуска. Отмена будет видна в журнале.</small>" : ""}
+  ${btn("lottery", "Провести жеребьёвку", "main", !ok)}`,
+  );
+}
+const drawName = (i) => (i === -1 ? "MEGA Bot" : team(i));
+function showLottery(replay = false) {
+  if (!r?.lottery) return;
+  popup("Жеребьёвка", `<div id="lotteryStage"></div>`);
+  const el = $("#lotteryStage");
+  el.dataset.draw = r.drawCount;
+  el.dataset.start = replay ? Date.now() + drift : r.lottery.at * 1000;
+  if (window.matchMedia("(prefers-reduced-motion: reduce)").matches && !replay)
+    el.dataset.start = 0;
+  lotteryTick();
+}
+function lotteryTick() {
+  const el = sheet.open && $("#lotteryStage");
+  if (!el) return;
+  if (!r?.lottery || +el.dataset.draw !== r.drawCount) {
+    closeModal();
+    return;
+  }
+  const slots = r.lottery.slots,
+    n = slots.length;
+  const elapsed = Math.max(
+    Number(el.dataset.elapsed || 0),
+    Date.now() + drift - Number(el.dataset.start),
+  );
+  el.dataset.elapsed = elapsed;
+  const shown = Math.min(
+    n,
+    Math.max(0, 1 + Math.floor((elapsed - 4000) / 1650)),
+  );
+  const step = shown || -Math.ceil((4000 - elapsed) / 1000);
+  if (+el.dataset.step === step) return;
+  el.dataset.step = step;
+  const seat = n - shown,
+    id = slots[seat],
+    done = shown === n;
+  const mine = slots.indexOf(r.me);
+  if (
+    shown &&
+    r.me >= 0 &&
+    id === r.me &&
+    +el.dataset.start &&
+    elapsed < 4000 + n * 1650
+  )
+    tg?.HapticFeedback?.notificationOccurred("success");
+  el.innerHTML = `<div class="lotteryBanner ${done ? "winner" : ""}">
+      <div class="between"><span class="kicker">MEGA • Draft Lottery</span><small>№${r.drawCount} · ${shown}/${n}</small></div>
+      ${
+        shown
+          ? `<div class="drawSpot"><div class="slotNo">#${seat + 1}</div>${badge(id, 68)}</div>
+      <h2 class="cut">${drawName(id)}</h2><small>${done ? "Первый выбор на драфте" : "Раунд 1 · выбор №" + (seat + 1)}</small>`
+          : `<div class="drawSpot slotNo">${-step}</div><h2>Начинаем с конца</h2><small>Первый пик узнаем последним</small>`
+      }
+      <div class="drawMeter"><div style="width:${(100 * shown) / n}%"></div></div></div>
+      <div class="between drawButtons"><b>${r.me >= 0 && mine >= seat ? "Ваш пик · №" + (mine + 1) : "Порядок первого раунда"}</b>${btn(done ? "replayDraw" : "skipDraw", done ? "Повтор" : "К итогам", "slim ghost")}</div>
+      <div class="drawList">${slots.map((t, i) => `<div class="row ${i === seat ? "now" : ""}"><b>${i + 1}</b>${i >= seat ? badge(t, 30) + '<b class="grow cut">' + drawName(t) + "</b>" + (r.me >= 0 && r.me === t ? '<span class="light">Вы</span>' : "") : '<span class="masked"></span>'}</div>`).join("")}</div>`;
+}
+function powerPage() {
+  const intro = `<div class="between"><h2>Power Rankings</h2>${btn("powerRules", "Как считаем", "slim light")}</div>`;
+  if (!rankings.length)
+    return (
+      intro +
+      empty("Рейтинг силы появится после закрытия первой недели регулярки.")
+    );
+  const snapshot =
+      rankings.find((x) => x.week === powerWeek) || rankings.at(-1),
+    rows = snapshot.rows;
+  const leader = rows[0];
+  const most = [...rows].sort((a, b) => b.move - a.move)[0];
+  return `<div class="stack">${intro}
+  ${sel(
+    "powerPeriod",
+    [...rankings]
+      .reverse()
+      .map((x) => [
+        x.week,
+        "Неделя " + x.week + (x === rankings.at(-1) ? " · последняя" : ""),
+      ]),
+    snapshot.week,
+  )}
+  <div class="hero powerHero">
+  <span class="kicker">${rows[1]?.rank === 1 ? "Делит первое место" : "Лидер рейтинга"} · Неделя ${snapshot.week}</span>
+  <div class="row">${badge(leader.team, 54)}<div class="grow cut"><h2 class="cut">${team(leader.team)}</h2><small>${num(leader.avg)} FP за игру</small></div><strong>${powerNum(leader.score)}</strong></div>
+  ${most.move > 0 ? `<div class="powerJump cut">↑ ${most.move} · ${team(most.team)} — рывок недели</div>` : ""}</div>
+  <div class="powerList">
+   ${rows.map((x) => btn("powerInfo:" + x.team, `<b>${x.rank}</b>${badge(x.team)}<div class="grow cut"><b class="cut">${team(x.team)}${x.team === r.me ? " · вы" : ""}</b><div class="powerTrack"><div style="width:${x.score}%"></div></div></div><span class="move ${x.move > 0 ? "light" : x.move < 0 ? "danger" : ""}">${x.move ? (x.move > 0 ? "↑" : "↓") + Math.abs(x.move) : "—"}</span><b>${powerNum(x.score)}</b>`, "powerRow" + (x.team === r.me ? " ownRow" : ""))).join("")}
+  </div>
+  <small>Нажмите на команду, чтобы увидеть расчёт и историю мест. Стрелки показывают изменение за неделю. В плей-офф рейтинг сохраняется на уровне конца регулярки.</small></div>`;
+}
+const powerNum = (n) => n.toFixed(1).replace(".", ",");
+function powerInfo(i) {
+  const curr = rankings.find((x) => x.week === powerWeek) || rankings.at(-1);
+  const row = curr.rows.find((x) => x.team === i);
+  const trend = rankings
+    .filter((x) => x.week <= curr.week)
+    .map((x) => [x.week, x.rows.find((y) => y.team === i).rank]);
+  popup(
+    "Рейтинг силы",
+    `<div class="row">${badge(i, 54)}<div class="grow cut"><h2 class="cut">${team(i)}</h2><small>№${row.rank} · Неделя ${curr.week} · ${powerNum(row.score)} из 100</small></div></div>
+  <div class="box stack">${[
+    ["Против всей лиги", row.field, 50],
+    ["Форма", row.form, 30],
+    ["Победы в матчах", row.record, 20],
+  ]
+    .map(
+      ([key, val, w]) =>
+        `<div><div class="between"><b>${key}</b><span>${powerNum(val)}% × ${w}%</span></div><div class="powerTrack"><div style="width:${val}%"></div></div></div>`,
+    )
+    .join("")}</div>
+  <b>Место после каждого тура</b><div class="powerTrend">${trend.map(([week, rank]) => `<span><b>${rank}</b><i style="height:${Math.round((70 * (r.n - rank + 1)) / r.n)}px"></i><small>${week}</small></span>`).join("")}</div>
+  ${btn("viewPower:" + i, "Открыть состав", "main")}`,
+  );
+}
+function powerRules() {
+  popup(
+    "Как считаем рейтинг",
+    `<p>Считаем по закрытым неделям регулярки Fantasy. Рейтинг от 0 до 100 показывает силу команды независимо от места в таблице и не влияет на посев.</p>
+  <p><b>50% · Против всей лиги.</b> Сравниваем ваши очки за каждую неделю с очками каждой другой команды. Например, если вы обошли шесть из семи соперников, за неделю это 85,7%.</p>
+  <p><b>30% · Форма.</b> То же сравнение за три последних тура. Последний весит втрое больше первого. Если сыграно два тура, веса равны 1 и 2.</p>
+  <p><b>20% · Победы в матчах.</b> Доля побед над соперниками по календарю. Везде ничья даёт половину победы.</p>
+  <small>При равном рейтинге выше команда с большей суммой FP, при полном равенстве команды делят место. OVR игроков не учитывается.</small>`,
+  );
+}
 let lastPoll = 0,
   checking = false;
 async function loop() {

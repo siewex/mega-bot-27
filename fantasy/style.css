@@ -2,6 +2,439 @@
   font-family: Roboto;
   src: url(Roboto.ttf);
 }
+.teamBadge {
+  flex: 0 0 var(--diameter);
+  width: var(--diameter);
+  height: var(--diameter);
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  vertical-align: middle;
+  overflow: hidden;
+  font-weight: 850;
+  font-size: calc(var(--diameter) * 0.37);
+  color: hsl(var(--tone) 92% 89%);
+  background: linear-gradient(
+    135deg,
+    hsl(var(--tone) 52% 41%),
+    hsl(var(--tone) 53% 20%)
+  );
+  box-shadow: inset 0 0 0 1px #ffffff25;
+  letter-spacing: -0.4px;
+}
+.teamBadge img {
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+.match .teamBadge {
+  margin-bottom: 6px;
+}
+button.avatarBtn,
+button.drawLink {
+  padding: 10px 14px;
+  gap: 12px;
+  background: #17243a;
+  border: 1px solid #26364e;
+}
+.avatarBtn small {
+  margin-top: 3px;
+}
+.avatarPreview:not([hidden]),
+#cropPanel:not([hidden]) {
+  display: grid;
+  justify-items: center;
+  gap: 14px;
+}
+.avatarPreview b {
+  overflow-wrap: anywhere;
+  max-width: 100%;
+}
+#cropImage {
+  border-radius: 50%;
+  width: min(66vw, 236px, 36vh);
+  aspect-ratio: 1;
+  touch-action: none;
+  cursor: grab;
+  outline: 2px solid var(--teal);
+  margin: 7px auto;
+}
+#cropPanel label,
+#cropPanel button {
+  width: 100%;
+}
+#cropPanel input[type="range"] {
+  accent-color: var(--teal);
+  padding: 4px 0;
+  margin-top: 8px;
+}
+button.drawLink {
+  background: linear-gradient(125deg, #2c2551, #1b2241);
+  color: #e1dbff;
+  text-align: left;
+  border-color: #514780;
+}
+.drawLink svg,
+.lotteryBanner .kicker {
+  color: #c7b5ff;
+}
+.lotteryBanner {
+  background:
+    repeating-linear-gradient(120deg, transparent 0 20px, #b6a4ff09 20px 21px),
+    radial-gradient(ellipse at 30% 50%, #654a9e80, transparent 65%),
+    linear-gradient(115deg, #251f45, #171c35);
+  border: 1px solid #675197;
+  border-radius: 20px;
+  text-align: center;
+  padding: 16px;
+}
+.lotteryBanner .cut {
+  text-align: center;
+}
+.lotteryBanner h2 {
+  margin: 8px 0 4px;
+}
+.lotteryBanner small {
+  color: #d7cdef;
+}
+.lotteryBanner.winner {
+  background:
+    repeating-linear-gradient(115deg, transparent 0 15px, #ecc66a0c 15px 16px),
+    radial-gradient(ellipse at 55% 40%, #805823ab, transparent 70%),
+    linear-gradient(120deg, #302937, #242335);
+  border-color: #ae8958;
+}
+.lotteryBanner.winner .kicker,
+.lotteryBanner.winner .slotNo {
+  color: #ffd892;
+}
+.drawSpot {
+  min-height: 84px;
+  display: flex;
+  justify-content: center;
+  align-items: center;
+  gap: 16px;
+  margin-top: 10px;
+}
+.slotNo,
+.powerHero strong {
+  font-family: Anton, Impact, sans-serif;
+  font-size: 54px;
+  color: #d9ceff;
+  line-height: 1.16;
+}
+.drawMeter,
+.powerTrack {
+  height: 4px;
+  border-radius: 8px;
+  overflow: hidden;
+  background: #ffffff16;
+  margin-top: 15px;
+}
+.drawMeter div,
+.powerTrack div {
+  height: 100%;
+  border-radius: 8px;
+  background: #c9b2ff;
+}
+.winner .drawMeter div {
+  background: #ffcf80;
+}
+.drawButtons {
+  margin: 12px 0;
+}
+.drawList,
+.powerList {
+  border-radius: 18px;
+  background: var(--card);
+  border: 1px solid #ffffff0f;
+  overflow: hidden;
+}
+.drawList .row {
+  padding: 6px 12px;
+  min-height: 44px;
+}
+.drawList .row + .row,
+button.powerRow + button.powerRow {
+  border-top: 1px solid var(--line);
+}
+.drawList .row > b:first-child {
+  color: var(--muted);
+  width: 23px;
+  text-align: center;
+}
+.drawList .now {
+  background: #9274ed23;
+  color: #dfd3ff;
+}
+.drawList .masked {
+  border-radius: 7px;
+  background: #ffffff0b;
+  height: 9px;
+  width: 42%;
+}
+@media (prefers-reduced-motion: no-preference) {
+  .drawSpot,
+  .lotteryBanner h2 {
+    animation: draw-in 0.42s cubic-bezier(0.16, 1, 0.3, 1);
+  }
+}
+@keyframes draw-in {
+  from {
+    opacity: 0;
+    transform: translateY(12px) scale(0.93);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+.powerHero > .row {
+  margin-top: 12px;
+  gap: 12px;
+}
+.powerHero strong {
+  font-size: 34px;
+  color: var(--teal);
+}
+.powerHero h2 {
+  font-size: 20px;
+  margin-bottom: 4px;
+}
+.powerJump {
+  font-size: 13px;
+  border-top: 1px solid #ffffff20;
+  margin-top: 14px;
+  padding-top: 12px;
+  color: #9cf4df;
+}
+button.powerRow {
+  display: flex;
+  width: 100%;
+  border-radius: 0;
+  text-align: left;
+  gap: 10px;
+  padding: 12px 13px;
+  background: none;
+  font-size: 14px;
+  font-variant-numeric: tabular-nums;
+}
+button.powerRow.ownRow {
+  background: #54efcd0e;
+  box-shadow: inset 3px 0 var(--teal);
+}
+.powerRow > b:first-child {
+  width: 18px;
+  text-align: center;
+  color: var(--muted);
+}
+.powerRow .move {
+  font-size: 12px;
+  width: 28px;
+  text-align: right;
+}
+.powerRow > b:last-child {
+  text-align: right;
+  width: 38px;
+}
+.powerRow .cut b {
+  display: block;
+}
+.powerTrack {
+  margin-top: 7px;
+}
+.powerTrack div {
+  background: linear-gradient(90deg, #5094fa, var(--teal));
+}
+.powerTrend {
+  display: flex;
+  gap: 4px;
+  align-items: end;
+  justify-content: space-evenly;
+}
+.powerTrend span {
+  display: grid;
+  gap: 4px;
+  justify-items: center;
+  flex: 1;
+}
+.powerTrend i {
+  border-radius: 4px;
+  background: linear-gradient(var(--teal), #237695);
+  width: min(100%, 36px);
+}
+.tabs:has([data-op="tabLeague:power"]) {
+  justify-content: space-between;
+  gap: 10px;
+}
+@media (max-width: 375px) {
+  button.powerRow {
+    padding: 12px 7px;
+    gap: 6px;
+  }
+  .tabs:has([data-op="tabLeague:power"]) button {
+    font-size: 12px;
+  }
+  .powerHero h2 {
+    font-size: 16px;
+  }
+  .powerHero strong {
+    font-size: 27px;
+  }
+  .managerRow {
+    gap: 6px;
+  }
+}
+.draftDate {
+  border: 1px solid #335763;
+  background: linear-gradient(125deg, #15283f, #113237);
+}
+.draftDate h2 {
+  font-variant-numeric: tabular-nums;
+  font-size: clamp(18px, 5vw, 24px);
+}
+#draftCountdown {
+  display: block;
+  margin-top: 5px;
+  font-size: 19px;
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+}
+.draftDate small,
+#draftExplain,
+#draftPreview small {
+  line-height: 1.45;
+  margin-top: 4px;
+}
+.planTimes:not([hidden]) {
+  display: grid;
+  gap: 10px;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+}
+.planTimes input {
+  color-scheme: dark;
+  padding: 8px;
+  max-width: 100%;
+  font-size: 14px;
+}
+@media (max-width: 355px) {
+  .planTimes:not([hidden]) {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+.adminEntry.full {
+  background: linear-gradient(105deg, #193146, #143535);
+  border: 1px solid #53f4d034;
+  font-size: 14px;
+  padding: 13px;
+  text-align: left;
+  color: var(--teal);
+}
+.adminHero h2 {
+  margin: 8px 0 16px;
+  font-size: 23px;
+}
+.adminHero .trio {
+  border-top: 1px solid #ffffff24;
+  padding-top: 12px;
+}
+.adminHero .trio span + span {
+  border-left: 1px solid #ffffff24;
+}
+.adminTitle {
+  text-transform: uppercase;
+  font-weight: 750;
+  color: var(--muted);
+  font-size: 11px;
+  letter-spacing: 1.2px;
+  margin: 6px 0 8px 4px;
+}
+.adminGroup {
+  border: 1px solid #ffffff0a;
+  overflow: hidden;
+  border-radius: 17px;
+  background: var(--card);
+}
+.adminItem {
+  text-align: left;
+  width: 100%;
+  border-radius: 0;
+  padding: 13px 15px;
+  gap: 12px;
+  justify-content: flex-start;
+  background: none;
+}
+.adminItem + .adminItem,
+.auditEntry + .auditEntry {
+  border-top: 1px solid var(--line);
+}
+.adminItem svg:first-child {
+  color: var(--teal);
+  height: 21px;
+  width: 21px;
+}
+.adminItem svg:last-child {
+  color: var(--muted);
+  width: 16px;
+}
+.adminItem b,
+.auditEntry b,
+.managerRow b.cut {
+  display: block;
+  overflow-wrap: anywhere;
+}
+.adminItem small,
+.managerRow small {
+  margin-top: 4px;
+  font-weight: 450;
+}
+.auditEntry {
+  padding: 12px 0;
+  line-height: 1.4;
+}
+.auditEntry small {
+  margin-bottom: 3px;
+}
+.seatRow {
+  padding: 5px 0;
+}
+.seatRow button {
+  min-width: 39px;
+  font-size: 18px;
+}
+.handle {
+  display: inline-block;
+  max-width: 100%;
+  color: #84c5ff;
+  line-height: 1.55;
+  text-decoration: none;
+  font-size: 13px;
+}
+.managerRow .handle {
+  display: block;
+}
+.managerRow .grow {
+  min-width: 0;
+}
+.gameContacts > div {
+  min-width: 0;
+  max-width: 48%;
+}
+.gameContacts a {
+  font-size: 12px;
+}
+.seasonline > div {
+  min-width: 0;
+}
+#calendar .seasonline small {
+  font-size: 10px;
+}
+@media (max-width: 365px) {
+  .seasonline:has(> div:nth-child(4)) {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
 .seasonline {
   display: flex;
   gap: 6px;

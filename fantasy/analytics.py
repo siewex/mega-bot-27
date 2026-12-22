@@ -4,7 +4,63 @@ from collections import defaultdict
 from math import erf, sqrt
 from statistics import mean, pstdev
 
+from . import playoffs
+
 POSITIONS = ("QB", "RB", "WR", "TE")
+
+
+def power_rankings(s):
+    """Weekly all-play strength. Never consider partial results or playoff byes."""
+    history = []
+    n = s["n"]
+    wins = [0] * n
+    points = [0] * n
+    all_play = [[] for _ in range(n)]
+    previous = {}
+    for week in s["results"]:
+        if week["week"] >= playoffs.first(s):
+            break
+        scores = week["points"]
+        for a, b in week["pairs"]:
+            wins[a] += (scores[a] > scores[b]) + 0.5 * (scores[a] == scores[b])
+            wins[b] += (scores[b] > scores[a]) + 0.5 * (scores[a] == scores[b])
+        rows = []
+        for i, value in enumerate(scores):
+            points[i] += value
+            beaten = sum(
+                (value > x) + 0.5 * (value == x) for j, x in enumerate(scores) if i != j
+            )
+            games = all_play[i]
+            games.append(beaten / (n - 1))
+            field = mean(games)
+            recent = games[-3:]
+            form = sum(w * x for w, x in enumerate(recent, 1)) / sum(
+                range(1, len(recent) + 1)
+            )
+            record = wins[i] / len(games)
+            rating = round(50 * field + 30 * form + 20 * record, 1)
+            rows.append(
+                dict(
+                    team=i,
+                    score=rating,
+                    field=round(100 * field, 1),
+                    form=round(100 * form, 1),
+                    record=round(100 * record, 1),
+                    avg=round(points[i] / len(games)),
+                )
+            )
+        rows.sort(key=lambda t: (-t["score"], -points[t["team"]]))
+        last_key = None
+        for idx, row in enumerate(rows, 1):
+            i = row["team"]
+            key = (row["score"], points[i])
+            if key != last_key:
+                rank = idx
+                last_key = key
+            row.update(rank=rank, move=previous[i] - rank if i in previous else None)
+            previous[i] = rank
+        history.append(dict(week=week["week"], rows=rows))
+    return history
 
 
 def scout(pool, past, week, schedule):
@@ -213,7 +269,7 @@ def records(seasons, catalogs):
             pts = result["points"]
             for j, (a, b) in enumerate(result["pairs"]):
                 u, v = teams[a]["uid"], teams[b]["uid"]
-                playoff = week >= s["end"] - int(s["n"] > 2)
+                playoff = week >= playoffs.first(s)
                 winner = result["winners"][j] if pts[a] != pts[b] or playoff else None
                 winner_id = teams[winner]["uid"] if winner is not None else None
                 key = tuple(sorted((u, v)))

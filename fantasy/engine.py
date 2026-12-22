@@ -3,10 +3,11 @@
 import secrets
 from collections import Counter
 
-from . import analytics
+from . import analytics, playoffs
 
 SLOTS = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"]
 SIZE = 12
+CPU_NAME = "MEGA Bot"
 
 
 def check(ok, error="Действие недоступно"):
@@ -47,7 +48,65 @@ def create(data, cat):
         trades=[],
         log=[],
         rev=1,
+        draftAt=0,
+        fillBot=False,
+        minHumans=n,
     )
+
+
+def draft_size(s):
+    """Zero means the lobby cannot yet form complete head-to-head pairs."""
+    humans = len(s["members"])
+    if humans < s.get("minHumans", s["n"]) or (humans % 2 and not s.get("fillBot")):
+        return 0
+    size = humans + humans % 2
+    return size if size >= s.get("playoffTeams", 0) else 0
+
+
+def set_limits(s, d):
+    fill, minimum = d["fillBot"], d["minHumans"]
+    check(type(fill) is bool and type(minimum) is int)
+    check(
+        (1 if fill and s["n"] == 2 else 2) <= minimum <= s["n"] - int(fill),
+        "Проверьте минимум участников",
+    )
+    check(fill or minimum % 2 == 0, "Без бота нужно чётное число участников")
+    check(
+        minimum + minimum % 2 >= s.get("playoffTeams", 0),
+        "Увеличьте минимум участников для выбранного плей-офф",
+    )
+    s.update(fillBot=fill, minHumans=minimum)
+    s.pop("draftIssue", None)
+
+
+def cancel_lottery(s):
+    previous = s.pop("lottery", None)
+    if previous:
+        s["joinClosed"] = previous["closed"]
+
+
+def draft_plan(s, d, now):
+    at = d["draftAt"]
+    check(
+        type(at) is int and (at == 0 or now < at < 253402290000),
+        "Укажите дату и время в будущем по Москве",
+    )
+    if s.get("lottery"):
+        check(
+            d["fillBot"] == s.get("fillBot", False)
+            and d["minHumans"] == s.get("minHumans", s["n"]),
+            "Сначала отмените жеребьёвку",
+        )
+    set_limits(s, d)
+    if s.get("draftAt") != at:
+        s.pop("remindedAt", None)
+        for member in s["members"]:
+            member.pop("ready", None)
+    s["draftAt"] = at
+
+
+def manager(name, uid):
+    return dict(name=name, uid=uid, roster=[], queue=[], claim=None, notify=False)
 
 
 def seat(s, uid):
@@ -114,27 +173,48 @@ def pick(s, pool, now, pid=None):
     roster.append(pid)
     for t in s["members"]:
         if pid in t["queue"]:
+            t.setdefault("queueBefore", {})[pid] = t["queue"].index(pid)
             t["queue"].remove(pid)
     s["picks"].append(dict(team=idx, id=pid, auto=auto))
     s["deadline"] = now + s["seconds"]
     if len(s["picks"]) == SIZE * s["n"]:
         s.update(stage="season", deadline=0, priority=list(reversed(range(s["n"]))))
         for t in s["members"]:
+            t.pop("queueBefore", None)
             t["roster"] = arrange(t["roster"], pool)
 
 
 def tick(s, pool, now):
     if s["stage"] == "draft" and 0 < s["deadline"] <= now:
         pick(s, pool, now)
+        bot_turns(s, pool, now)
         s["rev"] += 1
         return True
     return False
 
 
+def bot_turns(s, pool, now):
+    # At the end of a snake round the same bot can have two consecutive picks.
+    while s["stage"] == "draft" and s["deadline"] and s["members"][turn(s)].get("bot"):
+        pick(s, pool, now)
+
+
+def bot_lineup(team, pool, info):
+    # Use the same pre-game estimates available to everyone, never actual scores.
+    def priority(pid):
+        prediction, _, _, status = info["estimates"].get(pid, [None, None, [], "out"])
+        p = pool[pid]
+        return (status != "ok", -(prediction or 0), p.get("adr") or 99999)
+
+    ordered = arrange(sorted(team["roster"], key=priority), pool)
+    if None not in ordered:
+        team["roster"] = ordered
+
+
 def table(s):
     rows = [dict(team=i, w=0, l=0, d=0, pf=0, pa=0) for i in range(len(s["members"]))]
     for result in s["results"]:
-        if result["week"] >= s["end"] - int(s["n"] > 2):
+        if result["week"] >= playoffs.first(s):
             break
         for a, b in result["pairs"]:
             for i, j in [(a, b), (b, a)]:
@@ -153,15 +233,8 @@ def pairs(s):
         return []
     if s["stage"] == "done":
         return s["results"][-1]["pairs"]
-    if s["week"] == s["end"]:
-        if s["n"] == 2:
-            return [[0, 1]]
-        return [s["results"][-1]["winners"]]
-    if s["week"] == s["end"] - 1:
-        seeds = [r["team"] for r in table(s)[:4]]
-        if len(seeds) == 4:
-            return [[seeds[0], seeds[3]], [seeds[1], seeds[2]]]
-        return [seeds]
+    if s["week"] >= playoffs.first(s):
+        return playoffs.matchups(s, [r["team"] for r in table(s)])
     order = list(range(s["n"]))
     for _ in range((s["week"] - s["start"]) % (s["n"] - 1)):
         order = order[:1] + order[-1:] + order[1:-1]
@@ -194,7 +267,7 @@ def finalize(s, feed, pool):
     pts = score(s, feed)
     matches = pairs(s)
     seeds = [x["team"] for x in table(s)]
-    regular = s["week"] < s["end"] - int(s["n"] > 2)
+    regular = s["week"] < playoffs.first(s)
     winners = [
         None
         if regular and pts[a] == pts[b]
@@ -249,8 +322,23 @@ def finalize(s, feed, pool):
         s["locked"] = False
 
 
+def on_bye(s, i):
+    return (
+        s["stage"] == "season"
+        and playoffs.spots(s) == 6
+        and s["week"] == playoffs.first(s)
+        and i in [x["team"] for x in table(s)[:2]]
+    )
+
+
 def is_contender(s, i):
-    return s["stage"] == "season" and any(i in pair for pair in pairs(s))
+    return s["stage"] == "season" and (
+        on_bye(s, i) or any(i in pair for pair in pairs(s))
+    )
+
+
+def trading(s):
+    return not s.get("tradeStop") and s["week"] <= s.get("tradeUntil", s["end"])
 
 
 def placed(ids, pool):
@@ -289,6 +377,7 @@ def set_bids(t, bids):
 
 def lock(s):
     s.update(locked=True, trades=[])
+    s.pop("manualLock", None)
     for t in s["members"]:
         set_bids(t, [])
 
@@ -397,6 +486,7 @@ def market(s, me, d, pool):
     elif a == "offer":
         i = int(d["team"])
         check(0 <= i < len(teams) and i != me)
+        check(not teams[i].get("bot"), "Бот не участвует в обменах")
         counter = d.get("counter")
         if counter:
             check(
@@ -461,6 +551,7 @@ def action(s, uid, admin, d, pool, feed, now):
     teams = s["members"]
     me = seat(s, uid)
     if a == "join":
+        check(not s.get("joinClosed"), "Регистрация в лиге закрыта")
         check(
             s["stage"] == "lobby" and len(teams) < s["n"] and me < 0,
             "Нет свободных мест",
@@ -470,35 +561,70 @@ def action(s, uid, admin, d, pool, feed, now):
             all(t["name"].casefold() != name.casefold() for t in teams),
             "Название уже занято",
         )
-        teams.append(
-            dict(name=name, uid=uid, roster=[], queue=[], claim=None, notify=False)
+        check(
+            name.casefold() != CPU_NAME.casefold(), "Это имя зарезервировано за ботом"
         )
+        teams.append(dict(manager(name, uid), budget=s.get("faab", 100)))
         return
     check(me >= 0 or admin)
     if a == "notify" and me >= 0:
         teams[me]["notify"] = not teams[me]["notify"]
         return
     if s["stage"] == "lobby":
-        if a == "leave" and me >= 0:
+        if a == "ready" and me >= 0:
+            check(type(d["ready"]) is bool)
+            check(d["draftAt"] == s.get("draftAt", 0), "Дата драфта изменилась")
+            teams[me]["ready"] = d["ready"]
+        elif a == "leave" and me >= 0:
+            cancel_lottery(s)
             teams.pop(me)
         elif a == "remove" and admin:
-            teams.pop(int(d["team"]))
+            check(type(d["team"]) is int and 0 <= d["team"] < len(teams))
+            cancel_lottery(s)
+            teams.pop(d["team"])
+        elif a == "plan" and admin:
+            draft_plan(s, d, now)
         elif a == "start" and admin:
-            check(len(teams) == s["n"], "Ждём остальных участников")
+            size = draft_size(s)
+            check(size and size <= s["n"], "Ждём остальных участников")
             check(
                 not feed.get("done"),
-                "Неделя уже началась. Создайте лигу со следующей недели",
+                "Неделя уже началась. Измените первую неделю в настройках формата",
             )
             counts = Counter(p["pos"] for p in pool.values() if not p.get("inactive"))
             check(
                 all(
-                    counts[k] >= v * s["n"]
+                    counts[k] >= v * size
                     for k, v in {"QB": 2, "RB": 6, "WR": 8, "TE": 4}.items()
                 ),
                 "Недостаточно игроков",
             )
-            secrets.SystemRandom().shuffle(teams)
+            if size > len(teams):
+                name = (
+                    CPU_NAME
+                    if all(t["name"].casefold() != CPU_NAME.casefold() for t in teams)
+                    else "MEGA Bot · CPU"
+                )
+                teams.append(
+                    dict(manager(name, -1), bot=True, budget=s.get("faab", 100))
+                )
+            for member in teams:
+                member.pop("ready", None)
+            s.update(n=size, draftAt=0, startedAt=now)
+            s.pop("draftIssue", None)
+            if s.get("lottery"):
+                slots = s["lottery"]["slots"]
+                check(
+                    sorted(i if i != -1 else size - 1 for i in slots)
+                    == list(range(size)),
+                    "Проверьте состав жеребьёвки",
+                )
+                teams[:] = [teams[i] for i in slots]
+                s["lottery"]["slots"] = list(range(size))
+            elif not s.get("fixedOrder"):
+                secrets.SystemRandom().shuffle(teams)
             s.update(stage="draft", deadline=now + s["seconds"])
+            bot_turns(s, pool, now)
         else:
             raise ValueError("Недоступно в лобби")
         return
@@ -507,6 +633,7 @@ def action(s, uid, admin, d, pool, feed, now):
             s.update(left=max(1, s["deadline"] - now), deadline=0)
         elif a == "resume" and admin and not s["deadline"]:
             s["deadline"] = now + s["left"]
+            bot_turns(s, pool, now)
         elif a == "queue" and me >= 0:
             p = d["id"]
             q = teams[me]["queue"]
@@ -523,21 +650,26 @@ def action(s, uid, admin, d, pool, feed, now):
             )
             check(isinstance(d["id"], str))
             pick(s, pool, now, d["id"])
+            bot_turns(s, pool, now)
         else:
             raise ValueError("Недоступно на драфте")
         return
     check(s["stage"] == "season" and d["week"] == s["week"], "Неделя уже завершена")
     if a == "close" and admin and s["locked"]:
         finalize(s, feed, pool)
+        s.pop("manualLock", None)
         return
     check(not s["locked"] and not feed.get("done"), "Составы на эту неделю закрыты")
     if a == "lock" and admin:
         lock(s)
+        s["manualLock"] = s["week"]
         return
     if a == "waivers" and admin:
         waivers(s, pool)
         return
     check(me >= 0 and is_contender(s, me), "Команда завершила сезон")
+    if a in ("offer", "accept", "block") and not (a == "block" and d.get("remove")):
+        check(trading(s), "Обмены закрыты комиссионером или истёк срок")
     t = teams[me]
     roster = t["roster"]
     if a == "swap":

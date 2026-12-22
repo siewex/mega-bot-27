@@ -33,9 +33,11 @@ def fixture():
     return dict(season=2, current=4, stamp=100, players=rank(players))
 
 
-def signed(uid, stamp=None):
+def signed(uid, stamp=None, username=None):
     raw = dict(
-        user=json.dumps(dict(id=uid, first_name="Test", is_bot=False)),
+        user=json.dumps(
+            dict(id=uid, first_name="Test", is_bot=False, username=username)
+        ),
         auth_date=str(stamp or int(time.time())),
     )
     key = hmac.digest(b"WebAppData", b"dummy", "sha256")

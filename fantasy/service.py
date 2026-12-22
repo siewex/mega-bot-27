@@ -9,18 +9,20 @@ import secrets
 import sqlite3
 import time
 from collections import defaultdict
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from aiogram.types import BufferedInputFile
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import ClientSession, web
 
-from . import analytics, report
+from . import analytics, avatars, commission, report, rollover
 from . import engine as game
 from .neon import Feed
 
 BASE = Path(__file__).parent
 LOG = logging.getLogger("mega.fantasy")
+MOSCOW = timezone(timedelta(hours=3))
 STATIC = {
     "app.js": BASE / "app.js",
     "style.css": BASE / "style.css",
@@ -34,16 +36,20 @@ def now():
     return int(time.time())
 
 
-def identify(token, raw):
+def verified_user(token, raw):
     try:
         info = safe_parse_webapp_init_data(token=token, init_data=raw)
         if info.user and -60 <= time.time() - info.auth_date.timestamp() < 12 * 3600:
-            return info.user.id
+            return info.user, int(info.auth_date.timestamp())
     except (ValueError, KeyError, TypeError, AttributeError, OverflowError):
         pass
     raise web.HTTPUnauthorized(
         text="Откройте приложение заново через /fantasy в Telegram"
     )
+
+
+def identify(token, raw):
+    return verified_user(token, raw)[0].id
 
 
 class Store:
@@ -53,6 +59,9 @@ class Store:
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
             "CREATE TABLE IF NOT EXISTS kv (k TEXT PRIMARY KEY, v TEXT NOT NULL)"
+        )
+        self.db.execute(
+            "CREATE TABLE IF NOT EXISTS avatars (code TEXT, owner INTEGER, token TEXT UNIQUE, photo TEXT NOT NULL, PRIMARY KEY(code,owner))"
         )
         self.rooms = {
             k[2:]: json.loads(v)
@@ -66,6 +75,25 @@ class Store:
             k[2:]: json.loads(v)
             for k, v in self.db.execute("SELECT k,v FROM kv WHERE k LIKE 'w:%'")
         }
+        self.handles = {
+            int(k[3:]): json.loads(v)
+            for k, v in self.db.execute("SELECT k,v FROM kv WHERE k LIKE 'tg:%'")
+        }
+
+    def remember(self, user, issued):
+        # Never accept a handle supplied by the form or an older Telegram session.
+        old = self.handles.get(user.id)
+        if old and old[0] >= issued:
+            return
+        handle = user.username or ""
+        if not re.fullmatch(r"[a-zA-Z0-9_]{1,32}", handle):
+            handle = ""
+        value = [issued, handle]
+        self.save("tg:" + str(user.id), value)
+        self.handles[user.id] = value
+
+    def username(self, uid):
+        return self.handles.get(uid, (0, None))[1]
 
     def save(self, key, value):
         with self.db:
@@ -74,10 +102,42 @@ class Store:
                 (key, json.dumps(value, ensure_ascii=False)),
             )
 
+    def set_avatar(self, code, uid, photo):
+        s = self.rooms.get(code)
+        game.check(
+            s and s["stage"] != "done" and game.seat(s, uid) >= 0,
+            "Доступно только владельцу команды",
+        )
+        with self.db:
+            if photo is None:
+                self.db.execute(
+                    "DELETE FROM avatars WHERE code=? AND owner=?", (code, uid)
+                )
+            else:
+                self.db.execute(
+                    "INSERT OR REPLACE INTO avatars VALUES (?,?,?,?)",
+                    (code, uid, secrets.token_hex(10), photo),
+                )
+
     def put(self, code, s):
         # The next week may already have results when a draft or week closes.
         if s["stage"] == "season" and not s["locked"] and self.week(s).get("done"):
             game.lock(s)
+        if s["stage"] == "season" and not s["locked"] and s.get("botWeek") != s["week"]:
+            cpu = next((t for t in s["members"] if t.get("bot")), None)
+            if cpu and self.week(s).get("opponents"):
+                cat = self.catalogs[s["season"]]
+                game.bot_lineup(cpu, cat["players"], self.forecast(cat, s["week"]))
+                s["botWeek"] = s["week"]
+        previous = self.rooms.get(code)
+        if previous and len(s["members"]) < len(previous["members"]):
+            removed = {t["uid"] for t in previous["members"]} - {
+                t["uid"] for t in s["members"]
+            }
+            self.db.executemany(
+                "DELETE FROM avatars WHERE code=? AND owner=?",
+                [(code, uid) for uid in removed],
+            )
         self.save("r:" + code, s)
         self.rooms[code] = s
 
@@ -100,6 +160,10 @@ class Store:
 
     def update_week(self, season, week, data):
         key = f"{season}/{week}"
+        old = self.weeks.get(key, {})
+        data["expectedTotal"] = max(
+            data["total"], old.get("expectedTotal", old.get("total", 0))
+        )
         self.save("w:" + key, data)
         self.weeks[key] = data
         self.scouting.clear()
@@ -108,12 +172,23 @@ class Store:
                 (s["season"], s["week"]) == (season, week)
                 and s["stage"] == "season"
                 and data["done"]
-                and not s["locked"]
+                and (not s["locked"] or s.get("manualLock") == week)
             ):
                 locked = json.loads(json.dumps(s))
                 game.lock(locked)
                 locked["rev"] += 1
                 self.put(code, locked)
+            elif (
+                (s["season"], s["week"]) == (season, week)
+                and s["stage"] == "season"
+                and not s["locked"]
+                and data.get("opponents")
+                and s.get("botWeek") != week
+                and any(t.get("bot") for t in s["members"])
+            ):
+                active = json.loads(json.dumps(s))
+                active["rev"] += 1
+                self.put(code, active)
 
     def favorites(self, uid):
         row = self.db.execute(
@@ -159,6 +234,8 @@ class Store:
 
     def change(self, code, uid, admin, d, stamp):
         # No await between read and durable commit. One writer, rollback by discarding this copy.
+        old_room = None
+        note = None
         if d["action"] == "create":
             game.check(admin)
             cat = self.current()
@@ -174,6 +251,7 @@ class Store:
             code = secrets.token_hex(5).upper()
         else:
             game.check(code in self.rooms, "Код лиги не найден")
+            old_room = self.rooms[code]
             s = json.loads(json.dumps(self.rooms[code]))
             cat = self.catalogs[s["season"]]
             week = self.week(s)
@@ -190,7 +268,7 @@ class Store:
                 game.check(
                     cat["season"] == self.current()["season"]
                     and cat["current"] <= s["week"],
-                    "Неделя уже прошла. Создайте лигу с другой датой старта",
+                    "Проверьте сезон и первую неделю в настройках формата",
                 )
             if s["stage"] == "season" and d["action"] in (
                 "swap",
@@ -204,9 +282,46 @@ class Store:
                     week.get("total") and stamp - week.get("stamp", 0) < 1200,
                     "Ждём подтверждения расписания недели от NeonSportz",
                 )
-            game.action(s, uid, admin, d, cat["players"], week, stamp)
-            if d["action"] not in ("queue", "notify"):
+            if d["action"] in commission.ACTIONS:
+                game.check(admin, "Только для комиссионера")
+                if d["action"] == "format":
+                    game.check(
+                        cat["season"] == self.current()["season"], "Сезон уже завершён"
+                    )
+                    existing = self.weeks.get(f"{s['season']}/{d['start']}", {})
+                    game.check(
+                        not existing.get("done"), "Выберите ещё не сыгранную неделю"
+                    )
+                note = commission.change(s, d, cat, week, stamp)
+            else:
+                game.action(s, uid, admin, d, cat["players"], week, stamp)
+            if d["action"] in ("remove", "leave") and old_room.get("lottery"):
+                commission.history(
+                    s,
+                    stamp,
+                    "Автоматически",
+                    "Состав участников изменился. Жеребьёвка отменена",
+                )
+            if d["action"] == "close":
+                s.pop("advanceEvent", None)
+                target = s.pop("advanceTo", 0)
+                if s["stage"] == "season" and s["week"] < target:
+                    game.lock(s)
+                    s["advanceTo"] = target
+            if d["action"] not in ("queue", "notify", "ready"):
                 s["rev"] += 1
+        if admin:
+            note = note or commission.standard_note(s, old_room, d["action"], d)
+            if note:
+                handle = self.username(uid)
+                who = (
+                    "Автоматически"
+                    if uid is None
+                    else "@" + handle
+                    if handle
+                    else "Комиссионер"
+                )
+                commission.history(s, stamp, who, note)
         self.put(code, s)
         return code
 
@@ -218,7 +333,16 @@ class Store:
                     self.put(code, copy)
                     yield code
 
-    def view(self, uid, admin, code, cached=0, forecast_id=None):
+    def view(
+        self,
+        uid,
+        admin,
+        code,
+        cached=0,
+        forecast_id=None,
+        cached_badges=None,
+        power_stamp=None,
+    ):
         rooms = [
             dict(
                 code=k,
@@ -249,11 +373,34 @@ class Store:
         if not s:
             return data
         me = game.seat(s, uid)
+        tokens = dict(
+            self.db.execute("SELECT owner,token FROM avatars WHERE code=?", (code,))
+        )
+        known = (
+            set(k for k in cached_badges[:16] if isinstance(k, str))
+            if isinstance(cached_badges, list)
+            else set()
+        )
+        data["badges"] = {
+            token: self.db.execute(
+                "SELECT photo FROM avatars WHERE token=?", (token,)
+            ).fetchone()[0]
+            for token in tokens.values()
+            if token not in known
+        }
+        key = f"{code}:{len(s['results'])}"
+        if key != power_stamp:
+            data.update(power=analytics.power_rankings(s), powerStamp=key)
         members = [
             dict(
                 name=t["name"],
+                badge=tokens.get(t["uid"]),
                 roster=t["roster"],
                 budget=t.get("budget", 100),
+                bot=bool(t.get("bot")),
+                ready=bool(t.get("ready")),
+                username=self.username(t["uid"]) if not t.get("bot") else None,
+                bye=game.on_bye(s, i),
                 block=t.get("block", {}) if game.is_contender(s, i) else {},
             )
             for i, t in enumerate(s["members"])
@@ -292,6 +439,11 @@ class Store:
             else [],
         )
         data["room"].pop("predecessor", None)
+        data["room"]["trading"] = game.trading(s)
+        if admin:
+            data["room"]["bidCount"] = sum(len(game.claims(t)) for t in s["members"])
+        else:
+            data["room"].pop("audit", None)
         return data
 
 
@@ -306,6 +458,158 @@ class Server:
         self.error = ""
         self.syncing = False
         self.pending = False
+        self.auto = os.getenv("FANTASY_AUTO_ADVANCE", "1").strip().lower() not in (
+            "0",
+            "no",
+            "false",
+            "off",
+        )
+        self.wakeup = asyncio.Event()
+        self.quick_until = 0
+        self.draft_retry = 0
+
+    def lobby_notice(self, s, message, skip=None):
+        for i, t in enumerate(s["members"]):
+            if i != skip and t["notify"] and not t.get("bot"):
+                self.spawn(self.notice(t["uid"], f"🏈 {s['name']} • {message}"))
+
+    def draft_started(self, code):
+        s = self.store.rooms[code]
+        self.lobby_notice(s, "Драфт начался. Откройте лигу.", skip=game.turn(s))
+        self.notify(code)
+
+    def scheduled_drafts(self, stamp):
+        for code, s in list(self.store.rooms.items()):
+            at = s.get("draftAt")
+            if s["stage"] != "lobby" or not at:
+                continue
+            if 0 < at - stamp <= 900 and s.get("remindedAt") != at:
+                self.store.put(code, dict(s, remindedAt=at))
+                when = datetime.fromtimestamp(at, MOSCOW).strftime("%d.%m в %H:%M МСК")
+                self.lobby_notice(s, f"Драфт скоро начнётся. Старт {when}.")
+            if stamp < at - 60:
+                continue
+            feed = self.store.week(s)
+            fresh = feed.get("total") and stamp - feed.get("stamp", 0) < 120
+            if not fresh and stamp >= self.draft_retry:
+                self.draft_retry = stamp + 60
+                self.wakeup.set()
+            if stamp < at:
+                continue
+            if not game.draft_size(s):
+                issue = "Ждём участников. Драфт начнётся, когда наберётся нужное число команд."
+            elif not fresh:
+                issue = "Проверяем расписание на NeonSportz. Старт после подтверждения."
+            else:
+                try:
+                    self.store.change(
+                        code, None, True, dict(action="start", rev=s["rev"]), stamp
+                    )
+                except ValueError as exc:
+                    issue = str(exc)
+                else:
+                    LOG.info("Fantasy: драфт по расписанию · %s", s["name"])
+                    self.draft_started(code)
+                    continue
+            if s.get("draftIssue") != issue:
+                self.store.put(code, dict(s, draftIssue=issue))
+                LOG.info("Fantasy: драфт %s · %s", s["name"], issue)
+
+    def on_advance(self, text, trusted):
+        if not self.auto:
+            return
+        target = rollover.notice(text)
+        current = self.store.current()
+        if not target or not current:
+            return
+        season = current["season"]
+        configured = str(getattr(self.settings, "recap_season", "")).strip()
+        if configured.isdecimal() and int(configured) != season:
+            trusted = False
+        for code, s in list(self.store.rooms.items()):
+            if (
+                s["stage"] != "season"
+                or not s.get("autoAdvance", True)
+                or s["season"] != season
+                or s["week"] >= target
+            ):
+                continue
+            # Discord notices omit season. Only the exact next week from the configured
+            # source can supplement a lagging Neon pointer. Persist it across restarts.
+            if trusted and target == s["week"] + 1 and not s.get("advanceEvent"):
+                self.store.put(code, dict(s, advanceEvent=target))
+            self.quick_until = now() + 900
+            self.wakeup.set()
+
+    def prepare_advance(self, live):
+        if not live:
+            return
+        season, current = live
+        for code, s in list(self.store.rooms.items()):
+            if (
+                s["stage"] != "season"
+                or not s.get("autoAdvance", True)
+                or s["season"] != season
+                or current < s["week"]
+            ):
+                continue
+            target = max(current, s.get("advanceEvent", 0), s.get("advanceTo", 0))
+            if target <= s["week"] or target == s.get("advanceTo"):
+                continue
+            pending = json.loads(json.dumps(s))
+            game.lock(pending)
+            pending.update(advanceTo=target, rev=s["rev"] + 1)
+            self.store.put(code, pending)
+            LOG.info(
+                "Fantasy S%s W%s: получен Advance, проверяю экспорт", season, s["week"]
+            )
+
+    def after_close(self, code):
+        self.spawn(self.publish(self.store.rooms[code], "close"))
+        self.notify(code)
+
+    def auto_close(self, season, week, live):
+        if not live or live[0] != season or live[1] < week:
+            return
+        for code, s in list(self.store.rooms.items()):
+            if (
+                (s["season"], s["week"], s["stage"])
+                != (
+                    season,
+                    week,
+                    "season",
+                )
+                or not s.get("advanceTo")
+                or not s.get("autoAdvance", True)
+            ):
+                continue
+            reason = rollover.ready(self.store.week(s))
+            if reason:
+                LOG.info("Fantasy S%s W%s: %s", season, week, reason)
+                continue
+            try:
+                self.store.change(
+                    code,
+                    None,
+                    True,
+                    dict(action="close", week=week, rev=s["rev"]),
+                    now(),
+                )
+            except Exception:
+                LOG.exception(
+                    "Fantasy S%s W%s: не удалось закрыть неделю", season, week
+                )
+                continue
+            updated = self.store.rooms[code]
+            LOG.info(
+                "Fantasy S%s W%s: итоги подтверждены автоматически · %s",
+                season,
+                week,
+                updated["name"],
+            )
+            if updated.get("advanceTo"):
+                self.pending = True
+            self.after_close(code)
 
     def spawn(self, coro):
         task = asyncio.create_task(coro)
@@ -326,7 +630,7 @@ class Server:
                 self.spawn(
                     self.notice(
                         t["uid"],
-                        f"🏈 {s['name']} • Ваш выбор №{len(s['picks']) + 1}. На ход {s['seconds']} сек.",
+                        f"🏈 {s['name']} • Ваш выбор №{len(s['picks']) + 1}. Осталось {max(1, s['deadline'] - now())} сек.",
                     )
                 )
         elif s["stage"] in ("season", "done"):
@@ -335,6 +639,8 @@ class Server:
                     continue
                 if s["stage"] == "done":
                     info = "Чемпион — " + s["members"][s["champion"]]["name"]
+                elif game.on_bye(s, i):
+                    info = f"Неделя {s['week']}. Вы пропускаете первый раунд и уже в полуфинале."
                 elif not game.is_contender(s, i):
                     info = f"Неделя {s['week']}. Ваша команда завершила сезон. Сетка ПО доступна в таблице."
                 elif s["locked"]:
@@ -428,6 +734,7 @@ class Server:
     async def timer(self):
         while True:
             try:
+                self.scheduled_drafts(now())
                 for code in self.store.tick(now()):
                     self.notify(code)
             except Exception:
@@ -447,11 +754,37 @@ class Server:
                 for r in self.store.rooms.values()
                 if r["stage"] != "done"
             }
-            for season, week in sorted(targets):
+            live = None
+            if self.auto and any(
+                r["stage"] == "season" and r.get("autoAdvance", True)
+                for r in self.store.rooms.values()
+            ):
+                try:
+                    live = rollover.position(await self.feed.get())
+                    self.prepare_advance(live)
+                except Exception:
+                    LOG.warning(
+                        "Fantasy: не удалось проверить текущую неделю на NeonSportz",
+                        exc_info=True,
+                    )
+                    live = None
+            # Fetch the incoming slate first so that a late import cannot briefly
+            # open an already played week or prompt its managers to change lineups.
+            if live:
+                targets.update(
+                    (r["season"], r["week"] + 1)
+                    for r in self.store.rooms.values()
+                    if r["stage"] == "season"
+                    and r["season"] == live[0]
+                    and r.get("advanceTo") == r["week"] + 1
+                    and r["week"] < r["end"]
+                )
+            for season, week in sorted(targets, reverse=True):
                 try:
                     self.store.update_week(
                         season, week, await self.feed.week(season, week)
                     )
+                    self.auto_close(season, week, live)
                 except Exception:
                     LOG.exception("Neon week sync")
                     errors.append("Неделя не обновилась")
@@ -482,8 +815,26 @@ class Server:
 
     async def worker(self):
         while True:
-            await self.sync()
-            await asyncio.sleep(600 if self.store.current() else 60)
+            self.wakeup.clear()
+            try:
+                await self.sync()
+            except Exception:
+                LOG.exception("Fantasy: ошибка фонового обновления")
+            waiting = self.auto and (
+                now() < self.quick_until
+                or any(
+                    s.get("advanceEvent") or s.get("advanceTo")
+                    for s in self.store.rooms.values()
+                    if s["stage"] == "season" and s.get("autoAdvance", True)
+                )
+            )
+            try:
+                await asyncio.wait_for(
+                    self.wakeup.wait(),
+                    60 if waiting or not self.store.current() else 600,
+                )
+            except asyncio.TimeoutError:
+                pass
 
     async def profile(self, uid, d):
         cat = self.store.catalogs[int(d["season"])]
@@ -506,7 +857,10 @@ class Server:
             self.busy.discard((uid, key))
 
     async def api(self, request):
-        uid = identify(self.settings.bot_token, request.headers.get("X-Telegram", ""))
+        user, issued = verified_user(
+            self.settings.bot_token, request.headers.get("X-Telegram", "")
+        )
+        uid = user.id
         admin = uid in self.settings.admin_ids
         stamp = now()
         t, n = self.limits.get(uid, (stamp, 0))
@@ -518,8 +872,17 @@ class Server:
             )
         self.limits[uid] = (t, n + 1)
         try:
+            upload = request.path == "/avatar"
+            if upload:
+                request = request.clone(client_max_size=168 * 1024)
             d = await request.json()
             a = d["action"]
+            if upload != (a == "avatar"):
+                raise web.HTTPBadRequest(text="Неверный запрос")
+            if admin or any(
+                game.seat(room, uid) >= 0 for room in self.store.rooms.values()
+            ):
+                self.store.remember(user, issued)
             code = str(d.get("code", "")).strip().upper()
             if a == "profile":
                 return web.json_response(await self.profile(uid, d))
@@ -529,7 +892,27 @@ class Server:
                 return web.json_response(
                     self.store.history(room), headers={"Cache-Control": "no-store"}
                 )
-            if a == "watch":
+            if a == "avatar":
+                room = self.store.rooms.get(code)
+                game.check(
+                    room
+                    and game.seat(room, uid) >= 0
+                    and "team" not in d
+                    and "uid" not in d,
+                    "Только для своей команды",
+                )
+                photo = d["photo"]
+                if photo is not None:
+                    game.check(
+                        (uid, "avatar") not in self.busy, "Загрузка уже началась"
+                    )
+                    self.busy.add((uid, "avatar"))
+                    try:
+                        photo = await asyncio.to_thread(avatars.thumbnail, photo)
+                    finally:
+                        self.busy.discard((uid, "avatar"))
+                self.store.set_avatar(code, uid, photo)
+            elif a == "watch":
                 self.store.toggle(uid, d["id"], int(d["season"]))
             elif a == "sync":
                 game.check(admin)
@@ -542,24 +925,48 @@ class Server:
             elif a != "state":
                 before = self.store.rooms.get(code)
                 code = self.store.change(code, uid, admin, d, stamp)
+                if a == "join":
+                    self.store.remember(user, issued)
                 after = self.store.rooms[code]
                 if a in ("waivers", "accept", "block"):
                     self.alerts(after, before=before)
                 if a == "close":
-                    self.spawn(self.publish(after, a))
+                    self.after_close(code)
                 if a == "block" and not d.get("remove"):
                     i = game.seat(after, uid)
                     if d["id"] not in before["members"][i].get("block", {}):
                         self.spawn(self.publish(after, a, d["id"], after["members"][i]))
-                if a in ("start", "pick", "resume", "close"):
+                if a == "start":
+                    self.draft_started(code)
+                if a == "forcePick" and after["stage"] == "season":
                     self.notify(code)
-                if a in ("create", "close"):
+                if a == "advanceMode" and self.auto and after["autoAdvance"]:
+                    self.wakeup.set()
+                if a in ("pick", "resume"):
+                    self.notify(code)
+                if a in ("create", "close", "format"):
                     self.spawn(self.sync())
             data = self.store.view(
-                uid, admin, code, d.get("cached"), d.get("forecast_id")
+                uid,
+                admin,
+                code,
+                d.get("cached"),
+                d.get("forecast_id"),
+                d.get("badges"),
+                d.get("powerStamp"),
             )
+            room = data["room"]
+            if room and self.auto and room.get("advanceTo"):
+                room["waitingFor"] = rollover.ready(room["feed"])
             return web.json_response(
-                dict(data, error=self.error, syncing=self.syncing),
+                dict(
+                    data,
+                    error=self.error,
+                    syncing=self.syncing,
+                    autoAvailable=self.auto,
+                    autoAdvance=self.auto
+                    and (not room or room.get("autoAdvance", True)),
+                ),
                 headers={"Cache-Control": "no-store"},
             )
         except (KeyError, IndexError, TypeError, AttributeError, OverflowError):
@@ -611,11 +1018,16 @@ async def health(request):
     return web.json_response({"status": "ok"})
 
 
+SERVER = web.AppKey("fantasy_server", Server)
+
+
 def make_app(server):
     app = web.Application(client_max_size=8192)
+    app[SERVER] = server
     app.router.add_get("/", static)
     app.router.add_get("/health", health)
     app.router.add_post("/api", server.api)
+    app.router.add_post("/avatar", server.api)
     app.router.add_get("/{name}", static)
     app.cleanup_ctx.append(server.life)
     return app

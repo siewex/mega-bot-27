@@ -350,6 +350,11 @@ class Feed:
             else []
         )
         ids = {g["pk"] for g in games}
+        if any(
+            any(int(g[key]) != value for key, value in filters.items())
+            for g in games + done
+        ):
+            raise ValueError("NeonSportz вернул матчи другого этапа")
         if not all(g["pk"] in ids for g in done):
             raise ValueError("Расписание меняется")
         lines = {}
