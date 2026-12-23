@@ -151,6 +151,7 @@ function say(t) {
 function modal(html) {
   if (sheet.contains($("#toast"))) document.body.append($("#toast"));
   sheet.innerHTML = btn("close", ic("close"), "x", false, "Закрыть") + html;
+  sheet.append(pickNews);
   if (!sheet.open) {
     sheet.showModal();
     sheet.scrollTop = 0;
@@ -160,6 +161,7 @@ function modal(html) {
 function closeModal() {
   delete sheet.dataset.rev;
   filterDraft = null;
+  if (sheet.contains(pickNews)) document.body.append(pickNews);
   sheet.close();
   profileId = "";
   tg?.BackButton.hide();
@@ -167,6 +169,7 @@ function closeModal() {
 sheet.addEventListener("close", () => {
   if (sheet.open) return;
   if (sheet.contains($("#toast"))) document.body.append($("#toast"));
+  if (sheet.contains(pickNews)) document.body.append(pickNews);
   sheet.replaceChildren();
   delete sheet.dataset.rev;
   filterDraft = null;
@@ -313,6 +316,7 @@ async function load(action = "state", params = {}) {
       ].includes(action)
     )
       say("Изменения сохранены");
+    reportPicks(before);
     if (action === "avatar")
       say(own()?.badge ? "Аватарка сохранена" : "Аватарка удалена");
     if (action === "cancelDraw") say("Жеребьёвка отменена");
@@ -385,6 +389,10 @@ function draw(force = false) {
     view =
       `<p class="warn small">${esc(data.error)} • показаны сохранённые данные</p>` +
       view;
+  $("#app").classList.toggle(
+    "drafting",
+    page === "draft" && r?.stage === "draft",
+  );
   if (force || previousHTML !== view) {
     if (
       !force &&
@@ -397,7 +405,19 @@ function draw(force = false) {
     const offsets = [
       ...main.querySelectorAll(".scroll,.tabs,.filters,.strip"),
     ].map((e) => e.scrollLeft);
+    const oldBoard = $(".boardView");
+    const prior =
+      oldBoard && oldBoard.clientWidth
+        ? {
+            left: oldBoard.scrollLeft,
+            top: oldBoard.scrollTop,
+            slot: oldBoard.querySelector(".onClock")?.dataset.slot,
+            height: oldBoard.clientHeight,
+            open: !!oldBoard.closest("details[open]"),
+          }
+        : null;
     main.innerHTML = view;
+    restoreBoard(prior);
     previousHTML = view;
     if (focus) $("#query")?.focus({ preventScroll: true });
     if (!force)
@@ -425,15 +445,19 @@ function timer() {
             .map((k) => String(k).padStart(2, "0"))
             .join(":");
   }
-  const clock = $("#clock");
-  if (!clock || !r) return;
+  const clock = $("#clock"),
+    cell = $(".cellClock");
+  if ((!clock && !cell) || !r) return;
   let seconds = r.deadline
     ? Math.max(0, Math.ceil(r.deadline - (Date.now() + drift) / 1000))
     : r.left;
-  clock.textContent =
+  const time =
     String(Math.floor(seconds / 60)).padStart(2, "0") +
     ":" +
     String(seconds % 60).padStart(2, "0");
+  if (cell) cell.textContent = r.deadline ? time : "Пауза";
+  if (!clock) return;
+  clock.textContent = time;
   clock.parentElement.style.setProperty(
     "--progress",
     Math.min(100, (100 * seconds) / r.seconds) + "%",
@@ -915,39 +939,244 @@ function draft() {
   const seats = Array.from({ length: Math.min(7, n * 12 - k) }, (_, j) => {
     const i = k + j,
       t = Math.floor(i / n) % 2 ? n - 1 - (i % n) : i % n;
-    return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${Math.floor(i / n) + 1}.${String((i % n) + 1).padStart(2, "0")}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${badge(t, 18)} ${team(t)}</div></div>`;
+    return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${pickLabel(i)}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${badge(t, 18)} ${team(t)}</div></div>`;
   }).join("");
-  const last = r.picks.at(-1);
-  return `<div class="hero between"><div class="grow"><div class="kicker"><i class="dot"></i>Раунд ${Math.floor(k / n) + 1}/12 &nbsp; · &nbsp; Пик ${k + 1}</div>
- <h1 class="cut">${!r.deadline ? "Пауза" : mine() ? "Ваш ход" : team(r.turn)}</h1>
- <small class="cut" style="margin-top:7px;color:#bed3dd">${last ? "№" + k + " · " + esc(by[last.id].name) + " → " + team(last.team) : "Драфт змейкой · " + n + " команд"}</small></div>
- <div class="timer"><span id="clock" class="clock"></span></div></div><div class="strip">${seats}</div>
- ${tabs(
-   "pane",
-   [
-     ["pool", "Игроки"],
-     ["queue", "Очередь <em>" + (r.queue?.length || 0) + "</em>"],
-     ["depth", "Деп-чарт"],
-     ["board", "Пики"],
-   ],
-   pane,
- )}
- ${pane === "depth" ? depthView() : pane === "board" ? board() : pane === "queue" ? (r.queue?.length ? '<p class="small">При автопике приоритет сверху вниз</p>' + r.queue.map((id) => playerRow(by[id])).join("") : empty("Нажмите звезду рядом с игроком, чтобы поставить его в очередь.")) : picker()}`;
+  const last = r.picks.at(-1),
+    expanded = pane === "board";
+  const recent = last
+    ? "№" + k + " · " + esc(by[last.id].name) + " → " + team(last.team)
+    : "Драфт змейкой · " + n + " команд";
+  const tools = tabs(
+    "pane",
+    [
+      ["pool", "Игроки"],
+      ["queue", "Очередь <em>" + (r.queue?.length || 0) + "</em>"],
+      ["depth", "Деп-чарт"],
+      ["board", "Пики"],
+    ],
+    pane,
+  );
+  const list = expanded
+    ? ""
+    : pane === "depth"
+      ? depthView()
+      : pane === "queue"
+        ? r.queue?.length
+          ? '<p class="small">При автопике приоритет сверху вниз</p>' +
+            r.queue.map((id) => playerRow(by[id])).join("")
+          : empty(
+              "Нажмите звезду рядом с игроком, чтобы поставить его в очередь.",
+            )
+        : picker();
+  return `<div class="draftRoom ${expanded ? "bigBoard" : ""}">
+  <div class="hero between draftHead">
+   <div class="grow draftTitle">
+    <div><div class="kicker"><i class="dot"></i>Раунд ${Math.floor(k / n) + 1}/12 &nbsp; · &nbsp; Пик ${k + 1}</div>
+    <h1 class="cut">${!r.deadline ? "Пауза" : mine() ? "Ваш ход" : team(r.turn)}</h1></div>
+    <small class="cut draftLast">${recent}</small>
+   </div>
+   <div class="timer"><span id="clock" class="clock"></span></div>
+  </div>
+  <div class="strip">${seats}</div>
+  ${board()}
+  <div class="draftTabs">${tools}</div>
+  ${expanded ? "" : '<div class="draftPool">' + list + "</div>" + draftSide()}
+  </div>`;
+}
+function draftSide() {
+  const m = own();
+  if (!m) return "";
+  return `<aside class="draftSide"><div class="row">${badge(r.me, 32)}<b class="cut grow">${team(r.me)}</b><span class="light">${m.roster.length}/12</span></div>
+  ${m.roster.map((id, i) => btn("profile:" + id, '<span class="small">' + (i + 1) + "</span>" + tag(by[id].pos) + '<b class="grow cut">' + esc(by[id].name) + "</b><small>" + esc(by[id].team) + "</small>", "plain full")).join("") || empty("Здесь появятся ваши игроки")}
+  </aside>`;
+}
+function pickLabel(k) {
+  return Math.floor(k / r.n) + 1 + "." + String((k % r.n) + 1).padStart(2, "0");
+}
+function draftPhoto(p) {
+  // Avoid decoding full-size portraits for up to 192 slots.
+  const source = p.photo?.replace(
+    "f_auto,q_auto/",
+    "f_auto,q_auto,w_160,c_limit/",
+  );
+  const portrait = photo({ ...p, photo: source }, "pickPhoto");
+  if (!source) return portrait;
+  return (
+    `<img alt="" class="pendingLogo" loading="lazy" src="${esc(club(p))}">` +
+    portrait
+  );
+}
+document.addEventListener(
+  "load",
+  (e) => {
+    const img = e.target;
+    if (
+      img.classList?.contains("pickPhoto") &&
+      img.previousElementSibling?.classList.contains("pendingLogo")
+    )
+      img.previousElementSibling.remove();
+  },
+  true,
+);
+function pickTile(round, col) {
+  const k = round * r.n + (round % 2 ? r.n - 1 - col : col),
+    pick = r.picks[k],
+    p = by[pick?.id];
+  const label = pickLabel(k),
+    mark = col === r.me ? "data-mine" : "";
+  const arrow =
+    k === r.n * 12 - 1 ? "" : (k + 1) % r.n === 0 ? "↓" : round % 2 ? "←" : "→";
+  const num = `<span class="pickNo">${label}</span>`;
+  const direction = `<span class="pickDir" aria-hidden="true">${arrow}</span>`;
+  if (!p) {
+    const live = k === r.picks.length && r.stage === "draft";
+    return `<div class="pickTile ${live ? "onClock" : "vacant"}" data-slot="${k}" ${mark} ${live ? 'aria-current="step"' : ""}>${num}${direction}${live ? '<strong class="cellClock"></strong>' : ""}</div>`;
+  }
+  const short = p.name.replace(/^(\S)\S*\s+/u, "$1. ");
+  return `<button type="button" class="pickTile selectedPick ${p.pos}" data-op="profile:${esc(p.id)}" data-slot="${k}" ${mark} aria-label="${esc([label, r.members[col].name, p.name, p.pos, p.team, pick.auto ? "автопик" : ""].join(" "))}">
+   <b class="pickName">${esc(short)}</b>${num}
+   <span class="pickClub"><b>${esc(p.pos)}</b> · ${esc(p.team)}</span>
+   ${direction}${pick.auto ? '<span class="pickAuto">АВТО</span>' : ""}${draftPhoto(p)}
+  </button>`;
 }
 function board() {
-  return `<div class="scroll"><table><thead><tr><th>R</th>${r.members.map((t, i) => `<th class="${i === r.me ? "light" : ""}">${badge(i, 22)} ${team(i)}</th>`).join("")}</tr></thead><tbody>
- ${Array.from(
-   { length: 12 },
-   (_, i) =>
-     `<tr><td>${i + 1}</td>${r.members
-       .map((t, j) => {
-         const k = i * r.n + (i % 2 ? r.n - 1 - j : j),
-           pick = r.picks[k],
-           p = by[pick?.id];
-         return `<td>${p ? btn("profile:" + p.id, tag(p.pos) + esc(p.name) + (pick.auto ? " · A" : ""), "slim") : `<span class="${k === r.picks.length ? "light" : "small"}">${k === r.picks.length ? "● " : ""}${k + 1}</span>`}</td>`;
-       })
-       .join("")}</tr>`,
- ).join("")}</tbody></table></div><small>A · автоматический выбор</small>`;
+  const live = r.stage === "draft";
+  const headers = r.members
+    .map(
+      (
+        m,
+        i,
+      ) => `<div class="pickTeam ${i === r.me ? "mySeat" : ""} ${live && r.turn === i ? "teamUp" : ""}">
+    ${badge(i, 31)}<b class="cut">${team(i)}</b></div>`,
+    )
+    .join("");
+  return `<section class="pickBoard">
+  <div class="boardTools">
+   <div class="draftKey">${positions.map((pos) => `<span class="${pos}">${pos}</span>`).join("")}</div>
+   <div class="row">
+   ${own() ? btn("boardMine", "Мой столбец", "plain slim") : ""}
+   ${live ? btn("boardNow", "К ходу", "slim ghost") : ""}
+   </div>
+  </div>
+  <div class="boardView" tabindex="0" aria-label="Пики всех команд по раундам" style="--columns:${r.n}">
+    ${headers}
+    ${Array.from({ length: 12 }, (_, i) => r.members.map((_, j) => pickTile(i, j)).join("")).join("")}
+  </div></section>`;
+}
+// Keep the names visible while following the active pick inside the board only.
+function locatePick(mine = false, animate = true) {
+  const box = $(".boardView");
+  if (!box?.clientWidth) return;
+  const target =
+    box.querySelector(".onClock") || box.querySelector(".pickTile");
+  const column = mine ? box.querySelector(".mySeat") : target;
+  if (!target || !column) return;
+  if (mine) {
+    box.classList.add("calloutMine");
+    setTimeout(() => box.classList.remove("calloutMine"), 1500);
+  }
+  const bar = box.querySelector(".pickTeam").offsetHeight;
+  const gap = parseFloat(getComputedStyle(box).columnGap);
+  const step = target.offsetWidth + gap;
+  const left =
+    column.offsetLeft -
+    Math.floor(((box.clientWidth + gap) / step - 1) / 2 + 0.02) * step;
+  const row = target.offsetHeight + gap;
+  const top =
+    target.offsetTop -
+    bar -
+    gap -
+    Math.max(0, Math.floor((box.clientHeight - bar - row) / row / 2)) * row;
+  box.scrollTo({
+    left,
+    top,
+    behavior: animate && !reduceMotion.matches ? "smooth" : "instant",
+  });
+}
+function restoreBoard(prior) {
+  const box = $(".boardView");
+  if (!box) return;
+  if (prior) {
+    box.scrollLeft = prior.left;
+    box.scrollTop = prior.top;
+    if (prior.open && box.closest("details"))
+      box.closest("details").open = true;
+  }
+  const current = box.querySelector(".onClock");
+  if (
+    !current ||
+    !box.clientWidth ||
+    (prior?.slot === current.dataset.slot && prior.height === box.clientHeight)
+  )
+    return;
+  const hidden =
+    current.offsetLeft < box.scrollLeft ||
+    current.offsetLeft + current.offsetWidth >
+      box.scrollLeft + box.clientWidth ||
+    current.offsetTop <
+      box.scrollTop + box.querySelector(".pickTeam").offsetHeight ||
+    current.offsetTop + current.offsetHeight > box.scrollTop + box.clientHeight;
+  if (hidden || !prior) locatePick(false, !!prior);
+}
+let boardWidth = innerWidth;
+window.addEventListener("resize", () => {
+  if (boardWidth === innerWidth) return;
+  boardWidth = innerWidth;
+  if ($(".draftRoom .onClock")) locatePick(false, false);
+});
+const reduceMotion = window.matchMedia("(prefers-reduced-motion: reduce)");
+const pickNews = document.createElement("aside");
+pickNews.className = "pickNews";
+pickNews.setAttribute("role", "status");
+pickNews.setAttribute("aria-live", "polite");
+pickNews.setAttribute("aria-atomic", "true");
+document.body.append(pickNews);
+let pickEvents = [],
+  pickHandle = 0;
+function clearPickNews() {
+  clearTimeout(pickHandle);
+  pickHandle = 0;
+  pickEvents = [];
+  pickNews.replaceChildren();
+}
+function showNextPick() {
+  pickHandle = 0;
+  pickNews.replaceChildren();
+  if (!pickEvents.length) return;
+  const k = pickEvents.shift(),
+    pick = r.picks[k],
+    p = by[pick?.id];
+  if (!p) return clearPickNews();
+  const ms = pickEvents.length > 2 ? 850 : pickEvents.length ? 1350 : 2150;
+  const card = main.querySelector(`.selectedPick[data-slot="${k}"]`);
+  if (card) card.classList.add("pickArrived");
+  const who = team(pick.team);
+  pickNews.innerHTML = `<div class="newsCard ${p.pos}" style="--life:${ms}ms">
+    <div class="newsNumber"><b>${pickLabel(k)}</b><span>${esc(p.pos)}</span></div>
+    <div class="newsCopy">
+    <span class="newsFlag">${pick.auto ? "Автопик" : pick.team === r.me ? "Ваш выбор" : "Пик"} №${k + 1} · ${esc(p.team)}</span>
+    <strong class="cut">${esc(p.name)}</strong>
+    <div>${badge(pick.team, 18)}<span class="cut">${who}</span></div>
+    </div>${draftPhoto(p)}
+    </div>`;
+  pickHandle = setTimeout(showNextPick, ms);
+}
+function reportPicks(before) {
+  if (!r || before?.code !== r.code || document.hidden) {
+    clearPickNews();
+    return;
+  }
+  if (!["lobby", "draft"].includes(before.stage)) return;
+  // A single response may contain a human pick and two consecutive bot picks.
+  let start = 0;
+  while (
+    start < before.picks.length &&
+    before.picks[start].id === r.picks[start]?.id
+  )
+    start++;
+  if (start < before.picks.length) clearPickNews();
+  for (let i = start; i < r.picks.length; i++) pickEvents.push(i);
+  if (!pickHandle && pickEvents.length) showNextPick();
 }
 const sortLabels = {
   adr: "ADR",
@@ -2135,6 +2364,10 @@ document.addEventListener("click", async (e) => {
       goto("stats");
       pane = "free";
       break;
+    case "boardMine":
+      return locatePick(true);
+    case "boardNow":
+      return locatePick();
     case "pane":
       pane = v;
       if (v === "depth" && criteria.club) depthTeam = criteria.club;

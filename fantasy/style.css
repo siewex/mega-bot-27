@@ -285,6 +285,703 @@ button.powerRow.ownRow {
     gap: 6px;
   }
 }
+/* Draft room */
+.draftRoom {
+  display: grid;
+  min-width: 0;
+  grid-template-columns: minmax(0, 1fr);
+  grid-template-areas: "head" "line" "tabs" "board" "pool";
+}
+.draftHead {
+  grid-area: head;
+}
+.draftTitle > div,
+.draftRoom > * {
+  min-width: 0;
+}
+.draftLast {
+  margin-top: 7px;
+  color: #bed3dd;
+}
+.draftRoom > .strip {
+  grid-area: line;
+}
+.draftTabs {
+  grid-area: tabs;
+}
+.draftPool {
+  grid-area: pool;
+}
+.draftSide {
+  grid-area: side;
+  display: none;
+}
+.pickBoard {
+  grid-area: board;
+  min-width: 0;
+  --tile-w: 135px;
+  --tile-h: 69px;
+  --lemon: #ffe55d;
+}
+.draftRoom:not(.bigBoard) > .pickBoard {
+  display: none;
+}
+.draftRoom.bigBoard > .strip {
+  display: none;
+}
+.bigBoard .draftHead {
+  padding: 10px 14px;
+}
+.bigBoard .timer {
+  width: 63px;
+  height: 63px;
+}
+.bigBoard .timer .clock {
+  font-size: 20px;
+}
+.bigBoard .draftHead h1 {
+  font-size: 22px;
+}
+.bigBoard .draftLast {
+  font-size: 11px;
+  margin-top: 3px;
+}
+.boardTools,
+.draftKey,
+.draftKey span {
+  display: flex;
+  align-items: center;
+}
+.boardTools {
+  justify-content: space-between;
+  margin: 0 0 8px;
+  gap: 4px;
+  min-height: 33px;
+}
+.boardTools .row {
+  gap: 4px;
+}
+.boardTools button {
+  font-size: 12px;
+  padding: 8px;
+  color: #bbcae1;
+}
+.boardTools [data-op="boardNow"] {
+  color: var(--teal);
+  background: #173337;
+  border-color: #25504d;
+}
+.draftKey {
+  gap: 12px;
+  flex-shrink: 0;
+}
+.draftKey span {
+  gap: 5px;
+  font-weight: 780;
+  font-size: 12px;
+  letter-spacing: 0.1px;
+}
+.draftKey span:before {
+  content: "";
+  width: 8px;
+  height: 8px;
+  border-radius: 3px;
+  background: var(--pos);
+}
+.pickBoard .QB,
+.pickNews .QB {
+  --pos: #ff7294;
+}
+.pickBoard .RB,
+.pickNews .RB {
+  --pos: #50e4c9;
+}
+.pickBoard .WR,
+.pickNews .WR {
+  --pos: #56cdf1;
+}
+.pickBoard .TE,
+.pickNews .TE {
+  --pos: #ffb260;
+}
+.boardView {
+  position: relative;
+  display: grid;
+  grid-template-columns: repeat(var(--columns), minmax(var(--tile-w), 1fr));
+  overflow: auto;
+  gap: 5px;
+  max-width: min(100%, calc(var(--columns) * 195px));
+  margin: auto;
+  max-height: clamp(240px, calc(100dvh - 345px - var(--safe)), 960px);
+  overscroll-behavior-x: contain;
+  scrollbar-color: #405474 transparent;
+  scrollbar-width: thin;
+  padding-bottom: 7px;
+  isolation: isolate;
+  scroll-padding-top: 63px;
+}
+.boardView::-webkit-scrollbar {
+  width: 5px;
+  height: 6px;
+}
+.boardView::-webkit-scrollbar-thumb {
+  background: #405474;
+  border-radius: 10px;
+}
+.boardView:focus-visible {
+  outline: 1px solid var(--teal);
+}
+.pickTeam {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  background: var(--ink);
+  padding: 5px 0 8px;
+  box-shadow: 0 0 0 5px var(--ink);
+  color: #ccdaee;
+}
+.pickTeam b {
+  font-size: 12px;
+  max-width: 97%;
+  font-weight: 620;
+  line-height: 1.2;
+}
+.boardView.calloutMine .mySeat,
+.boardView.calloutMine .selectedPick[data-mine],
+.boardView.calloutMine .vacant[data-mine] {
+  box-shadow: inset 0 0 0 2px var(--teal);
+}
+.boardView.calloutMine .mySeat {
+  background: #143439;
+  border-radius: 10px;
+}
+.pickTeam.mySeat {
+  color: var(--teal);
+}
+.pickTeam.mySeat .teamBadge {
+  outline: 2px solid currentColor;
+  outline-offset: 2px;
+}
+.pickTeam.teamUp {
+  color: var(--lemon);
+}
+.pickTeam.teamUp .teamBadge {
+  outline: 2px solid var(--lemon);
+  outline-offset: 2px;
+}
+.pickTile {
+  position: relative;
+  height: var(--tile-h);
+  min-width: 0;
+  overflow: hidden;
+  border-radius: 9px;
+  display: block;
+  padding: 0;
+  line-height: 1.15;
+  text-align: left;
+  isolation: isolate;
+  font-size: 13px;
+  font-weight: 740;
+}
+.vacant {
+  background: linear-gradient(112deg, #19253f, #152038);
+  color: #8495b5;
+}
+.pickNo,
+.pickDir,
+.pickAuto,
+.pickClub,
+.pickName {
+  position: absolute;
+  z-index: 1;
+}
+.pickNo {
+  right: 7px;
+  top: 8px;
+  font-size: 10px;
+  font-weight: 680;
+  letter-spacing: -0.1px;
+}
+.pickDir {
+  bottom: 4px;
+  left: 8px;
+  font-size: 15px;
+  line-height: 18px;
+}
+.onClock {
+  background: var(--lemon);
+  color: #101930;
+  display: grid;
+  place-items: center;
+}
+.onClock .cellClock {
+  font-size: 21px;
+  letter-spacing: -0.8px;
+  font-weight: 880;
+}
+.onClock .pickNo {
+  color: #4b411e;
+}
+.selectedPick {
+  color: #071932;
+  background-color: var(--pos);
+  background-image: linear-gradient(
+    110deg,
+    #ffffff13,
+    #ffffff00 68%,
+    #03192f12
+  );
+  box-shadow: inset 0 1px #ffffff42;
+  transition:
+    filter 0.15s,
+    transform 0.15s;
+}
+@media (hover: hover) {
+  .selectedPick:hover {
+    filter: brightness(1.09);
+  }
+}
+.selectedPick:focus-visible {
+  outline: 2px solid #fff;
+  outline-offset: -3px;
+}
+.pickName {
+  top: 7px;
+  left: 8px;
+  right: 35px;
+  font-size: 13px;
+  font-weight: 860;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  letter-spacing: -0.23px;
+}
+.pickClub {
+  left: 8px;
+  top: 26px;
+  font-size: 11px;
+  color: #133047;
+}
+.pickClub b {
+  font-weight: 880;
+}
+.selectedPick .pickNo {
+  color: #152640bd;
+}
+.pickAuto {
+  font-size: 9px;
+  font-weight: 850;
+  left: 30px;
+  bottom: 6px;
+  color: #15304a;
+  letter-spacing: 0.3px;
+}
+.selectedPick .pickPhoto {
+  position: absolute;
+  bottom: -1px;
+  right: 0;
+  width: 54px;
+  height: 45px;
+  object-fit: contain;
+  object-position: center bottom;
+  pointer-events: none;
+}
+.selectedPick .pendingLogo {
+  position: absolute;
+  width: 31px;
+  height: 31px;
+  right: 9px;
+  bottom: 5px;
+}
+.newsCard .pendingLogo {
+  position: absolute;
+  width: 56px;
+  height: 56px;
+  right: 9px;
+  bottom: 12px;
+}
+.selectedPick .pickPhoto:is(.club, .fallback) {
+  width: 34px;
+  height: 32px;
+  right: 7px;
+  bottom: 5px;
+}
+@media (max-width: 450px) {
+  .pickBoard {
+    --tile-w: calc((100% - 8px) / 3);
+    --tile-h: 67px;
+  }
+  .boardView {
+    gap: 4px;
+  }
+  .draftKey {
+    gap: 9px;
+  }
+  .draftKey span {
+    font-size: 11px;
+  }
+  .pickName {
+    font-size: 12px;
+  }
+  .pickNo {
+    font-size: 10px;
+    right: 6px;
+  }
+}
+@media (max-width: 390px) {
+  .selectedPick .pickPhoto:not(.club, .fallback) {
+    width: 46px;
+    height: 40px;
+  }
+  .pickName {
+    font-size: 11.5px;
+    left: 6px;
+    right: 31px;
+  }
+  .pickClub {
+    left: 6px;
+    font-size: 10px;
+  }
+  .pickDir {
+    left: 6px;
+  }
+  .pickAuto {
+    left: 24px;
+    font-size: 8px;
+  }
+  .pickNo {
+    font-size: 9px;
+    right: 5px;
+  }
+  .pickTeam b {
+    font-size: 11px;
+  }
+}
+@media (max-width: 354px) {
+  .pickBoard {
+    --tile-w: calc((100% - 4px) / 2);
+  }
+}
+@media (max-width: 374px) {
+  .draftKey {
+    gap: 7px;
+  }
+  .draftKey span {
+    gap: 3px;
+    font-size: 10px;
+  }
+  .boardTools button {
+    padding: 8px 5px;
+    font-size: 11px;
+  }
+  .boardTools .row {
+    gap: 2px;
+  }
+  .draftTabs .tabs {
+    gap: 12px;
+    justify-content: space-between;
+  }
+}
+@media (min-width: 900px) {
+  #app.drafting {
+    width: min(100%, 1850px);
+    padding: 0 24px calc(88px + var(--safe));
+  }
+  #app.drafting nav {
+    width: 100%;
+    padding-inline: max(12px, calc((100vw - 740px) / 2));
+  }
+  #app.drafting header {
+    height: 56px;
+  }
+  .draftRoom {
+    grid-template-columns: minmax(0, 1.8fr) minmax(290px, 1fr);
+    grid-template-areas: "head head" "board board" "tabs side" "pool side";
+    column-gap: 26px;
+  }
+  .draftRoom:not(.bigBoard) > .pickBoard {
+    display: block;
+  }
+  .draftRoom > .strip {
+    display: none;
+  }
+  .draftRoom.bigBoard .draftTabs {
+    grid-column: 1/-1;
+  }
+  .draftRoom.bigBoard .draftTabs .tabs {
+    justify-content: center;
+    gap: clamp(24px, 6vw, 120px);
+  }
+  .draftRoom .draftHead {
+    padding: 9px 16px;
+  }
+  .draftHead .timer {
+    width: 59px;
+    height: 59px;
+  }
+  .draftHead .timer .clock {
+    font-size: 19px;
+  }
+  .draftRoom .draftTitle {
+    display: flex;
+    align-items: center;
+    gap: 32px;
+    min-width: 0;
+  }
+  .draftRoom .draftHead h1 {
+    font-size: 21px;
+  }
+  .draftHead .draftLast {
+    font-size: 14px;
+    margin: 0;
+    letter-spacing: 0.1px;
+  }
+  .draftRoom .pickBoard {
+    --tile-w: 147px;
+    --tile-h: 72px;
+    margin-top: 12px;
+  }
+  .draftRoom .pickName {
+    font-size: 14px;
+  }
+  .draftRoom .pickClub {
+    font-size: 12px;
+    top: 27px;
+  }
+  .draftRoom .pickNo {
+    font-size: 11px;
+  }
+  .draftRoom .boardView {
+    max-height: clamp(238px, 39dvh, 520px);
+  }
+  .draftRoom.bigBoard .boardView {
+    max-height: max(220px, calc(100dvh - 349px - var(--safe)));
+  }
+  .draftSide {
+    display: block;
+    margin-top: 14px;
+    padding-left: 22px;
+    border-left: 1px solid var(--line);
+  }
+  .draftSide > .row {
+    height: 46px;
+  }
+  .draftSide > .plain {
+    padding: 9px 2px;
+    border-radius: 0;
+    border-bottom: 1px solid var(--line);
+    font-size: 13px;
+  }
+  .draftSide > .plain .small {
+    width: 20px;
+  }
+  .draftTabs .tabs {
+    gap: 28px;
+  }
+  .pickTeam b {
+    font-size: 13px;
+  }
+}
+.pickNews {
+  pointer-events: none;
+  position: fixed;
+  inset: auto 0 calc(82px + var(--safe));
+  margin: auto;
+  z-index: 8;
+  width: min(420px, calc(100vw - 24px));
+  line-height: 1.1;
+}
+.pickNews:empty {
+  display: none;
+}
+#sheet .pickNews {
+  bottom: auto;
+  top: max(12px, env(safe-area-inset-top));
+  width: min(420px, calc(100vw - 96px));
+}
+.newsCard {
+  display: flex;
+  gap: 12px;
+  align-items: center;
+  position: relative;
+  isolation: isolate;
+  border-radius: 18px;
+  overflow: hidden;
+  padding-right: 76px;
+  height: 86px;
+  background: #0d192e;
+  border: 1px solid var(--pos);
+  box-shadow:
+    0 14px 38px #050b18a8,
+    0 0 0 4px #0a162658;
+  background-image:
+    repeating-linear-gradient(118deg, transparent 0 16px, #ffffff06 16px 17px),
+    radial-gradient(
+      ellipse at 98% 90%,
+      color-mix(in srgb, var(--pos) 44%, transparent),
+      transparent 54%
+    );
+}
+.newsNumber {
+  align-self: stretch;
+  width: 82px;
+  padding-right: 8px;
+  flex-shrink: 0;
+  display: grid;
+  align-content: center;
+  justify-items: center;
+  background: var(--pos);
+  color: #07162e;
+  clip-path: polygon(0 0, 100% 0, 85% 100%, 0 100%);
+}
+.newsNumber b {
+  font:
+    29px Anton,
+    Impact,
+    sans-serif;
+  line-height: 1.1;
+}
+.newsNumber span {
+  font-size: 12px;
+  font-weight: 950;
+  letter-spacing: 1.3px;
+  margin-top: 5px;
+}
+.newsCopy {
+  min-width: 0;
+}
+.newsCopy .newsFlag {
+  font-size: 10px;
+  font-weight: 880;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  color: var(--pos);
+}
+.newsCopy strong {
+  display: block;
+  font-size: 20px;
+  letter-spacing: -0.55px;
+  margin: 4px 0 5px;
+}
+.newsCopy > div {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  color: #ccdbf1;
+  font-size: 12px;
+  font-weight: 600;
+}
+.newsCard .pickPhoto {
+  position: absolute;
+  bottom: 0;
+  right: -9px;
+  width: 99px;
+  height: 82px;
+  object-position: center bottom;
+  z-index: -1;
+}
+.newsCard .pickPhoto:is(.club, .fallback) {
+  right: 8px;
+  bottom: 12px;
+  width: 60px;
+  height: 60px;
+}
+@media (max-width: 400px) {
+  .newsCard {
+    gap: 7px;
+    padding-right: 64px;
+    height: 78px;
+  }
+  .newsNumber {
+    width: 65px;
+  }
+  .newsCopy strong {
+    font-size: 17px;
+  }
+  .newsCopy .newsFlag {
+    letter-spacing: 0.3px;
+  }
+  .newsCard .pickPhoto {
+    width: 82px;
+    height: 73px;
+  }
+}
+@media (prefers-reduced-motion: no-preference) {
+  .newsCard {
+    animation: announcePick var(--life) cubic-bezier(0.18, 0.7, 0.25, 1) both;
+  }
+  .newsCard .pickPhoto {
+    animation: playerIn 0.34s cubic-bezier(0.15, 0.75, 0.22, 1) both;
+  }
+  .newsCard:after,
+  .pickArrived:after {
+    content: "";
+    position: absolute;
+    pointer-events: none;
+    inset: -10% 0;
+    background: linear-gradient(
+      110deg,
+      transparent 38%,
+      #fff5 50%,
+      transparent 62%
+    );
+    animation: pickGleam 0.76s ease-out both;
+  }
+  .pickArrived {
+    animation: slotIn 0.46s cubic-bezier(0.22, 0.75, 0.2, 1) both;
+  }
+  @keyframes announcePick {
+    0% {
+      opacity: 0;
+      transform: translateY(25px) scale(0.96);
+    }
+    15%,
+    84% {
+      opacity: 1;
+      transform: none;
+    }
+    100% {
+      opacity: 0;
+      transform: translateY(-10px) scale(0.98);
+    }
+  }
+  @keyframes slotIn {
+    0% {
+      opacity: 0.5;
+      transform: translateY(6px) scale(0.84);
+    }
+    55% {
+      transform: scale(1.02);
+    }
+    100% {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes playerIn {
+    from {
+      opacity: 0;
+      transform: translateX(26px);
+    }
+    to {
+      opacity: 1;
+      transform: none;
+    }
+  }
+  @keyframes pickGleam {
+    from {
+      transform: translateX(-110%);
+    }
+    to {
+      transform: translateX(110%);
+    }
+  }
+}
 .draftDate {
   border: 1px solid #335763;
   background: linear-gradient(125deg, #15283f, #113237);
