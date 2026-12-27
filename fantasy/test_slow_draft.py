@@ -65,7 +65,7 @@ class SlowDraft(unittest.IsolatedAsyncioTestCase):
         fake_time = patch("fantasy.service.now", side_effect=lambda: self.t)
         fake_time.start()
         self.addCleanup(fake_time.stop)
-        env = patch.dict(os.environ, FANTASY_URL="")
+        env = patch.dict(os.environ, FANTASY_URL="", FANTASY_DRAFT_CHAT_ID="0")
         env.start()
         self.addCleanup(env.stop)
         self.bot = AsyncMock()

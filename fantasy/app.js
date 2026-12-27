@@ -322,6 +322,7 @@ async function load(action = "state", params = {}) {
         "balance",
         "access",
         "advanceMode",
+        "draftBroadcast",
       ].includes(action)
     )
       say("Изменения сохранены");
@@ -626,6 +627,16 @@ function commissioner() {
       "tune",
       "Время на выбор",
       limitText(r.seconds) + (r.night ? " · " + nightText(r.night) : ""),
+    ) +
+    item(
+      "draftBroadcast",
+      "bell",
+      "Пики в Telegram",
+      !r.draftChatReady
+        ? "Чат не настроен"
+        : r.draftBroadcast === false
+          ? "Публикации выключены"
+          : "Пики и упоминания включены",
     );
   const rules =
     item("advanceMode", "refresh", "Переход недели", auto) +
@@ -2306,6 +2317,29 @@ document.addEventListener("click", async (e) => {
       return;
     case "saveAccess":
       return load("access", { enabled: !!numInput("joinState") });
+    case "draftBroadcast":
+      popup(
+        "Пики в Telegram",
+        r.draftChatReady
+          ? field(
+              "Публикации этой лиги",
+              yesNo(
+                "chatPicks",
+                r.draftBroadcast !== false,
+                "Включены",
+                "Выключены",
+              ),
+            ) +
+              '<div class="slowInfo"><b>🏈 ' +
+              esc(r.name) +
+              " · Драфт</b><small>1.01 · Kazan Wolves<br>→ Breece Hall · RB · NYJ</small><small>👉 @coach, твой ход! 1.02 · Miami Heat</small></div>" +
+              "<small>Пример сообщения. Бот покажет в чате новые пики и отметит следующего участника. Личные напоминания настраиваются отдельно.</small>" +
+              btn("saveBroadcast", "Сохранить", "main")
+          : "<p>Отправьте /id в нужной группе. В BotHost укажите её chat_id в FANTASY_DRAFT_CHAT_ID и перезапустите бота.</p><small>Если это поле пустое, бот использует FANTASY_CHAT_ID. Для публикаций нужна возможность писать в чат.</small>",
+      );
+      return;
+    case "saveBroadcast":
+      return load("draftBroadcast", { enabled: !!numInput("chatPicks") });
     case "advanceMode":
       popup(
         "Переход недели",

@@ -22,7 +22,7 @@ from aiogram.types import (
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import ClientSession, web
 
-from . import analytics, avatars, commission, draft_clock, report, rollover
+from . import analytics, avatars, commission, draft_chat, draft_clock, report, rollover
 from . import engine as game
 from .draft_clock import MOSCOW
 from .neon import Feed
@@ -61,6 +61,7 @@ def identify(token, raw):
 class Store:
     def __init__(self, path):
         self.scouting = {}
+        self.draft_chat = draft_chat.destination()
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
@@ -144,6 +145,7 @@ class Store:
                 "DELETE FROM avatars WHERE code=? AND owner=?",
                 [(code, uid) for uid in removed],
             )
+        draft_chat.track(previous, s, self.draft_chat)
         self.save("r:" + code, s)
         self.rooms[code] = s
 
@@ -458,6 +460,9 @@ class Store:
         data["room"].pop("predecessor", None)
         data["room"].pop("turnClock", None)
         data["room"].pop("draftLink", None)
+        data["room"].pop("draftPost", None)
+        if admin:
+            data["room"]["draftChatReady"] = bool(self.draft_chat)
         if s["stage"] == "draft":
             data["room"]["pickClock"] = draft_clock.view(s, data["now"])
         data["room"]["trading"] = game.trading(s)
@@ -489,6 +494,7 @@ class Server:
         self.quick_until = 0
         self.draft_retry = 0
         self.sending_picks = set()
+        self.draft_announcer = draft_chat.Announcer(store, bot)
 
     def lobby_notice(self, s, message, skip=None):
         for i, t in enumerate(s["members"]):
@@ -861,6 +867,7 @@ class Server:
         # Also covers reboots, turning on DMs mid-pick and the end of quiet hours.
         for code in self.store.rooms:
             self.pick_notice(code, stamp)
+            self.draft_announcer.check(code, stamp, self.spawn)
 
     async def timer(self):
         while True:

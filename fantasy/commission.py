@@ -20,6 +20,7 @@ ACTIONS = {
     "balance",
     "tradeRules",
     "advanceMode",
+    "draftBroadcast",
     "unlock",
 }
 
@@ -117,6 +118,12 @@ def change(s, d, cat, feed, stamp):
         old = t["name"]
         t["name"] = name
         return "Команда · " + old + " → " + name
+    if a == "draftBroadcast":
+        game.check(stage in ("lobby", "draft"))
+        s["draftBroadcast"] = flag(d["enabled"])
+        return "Публикация пиков в Telegram " + (
+            "включена" if s["draftBroadcast"] else "отключена"
+        )
     if a == "advanceMode":
         s["autoAdvance"] = flag(d["enabled"])
         return "Автопереход " + ("включён" if s["autoAdvance"] else "выключен")
