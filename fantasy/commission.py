@@ -2,8 +2,8 @@
 
 import secrets
 
+from . import draft_clock, playoffs
 from . import engine as game
-from . import playoffs
 
 ACTIONS = {
     "lottery",
@@ -74,7 +74,7 @@ def undo(s, pool):
                 t["queue"].insert(idx, pid)
         if not team.get("bot"):
             break
-    s["left"] = s["seconds"]
+    draft_clock.begin(s)
     return "Отменён выбор · " + ", ".join(reversed(reverted))
 
 
@@ -130,9 +130,31 @@ def change(s, d, cat, feed, stamp):
         )
     if a == "seconds":
         game.check(stage in ("lobby", "draft"))
-        val = number(d["seconds"], 15, 180)
-        s["seconds"] = val
-        return f"Лимит на выбор · {val} сек."
+        val = number(d["seconds"], 15, max(draft_clock.SLOW))
+        window = None
+        if val in draft_clock.SLOW:
+            window = d.get("night", list(draft_clock.DEFAULT_NIGHT))
+            if window is not None:
+                game.check(
+                    type(window) is list and len(window) == 2, "Укажите время паузы"
+                )
+                start, end = [number(m, 0, 1439) for m in window]
+                game.check(
+                    0 < (end - start) % 1440 <= 1380,
+                    "Оставьте хотя бы час на драфт и укажите разное время начала и конца паузы",
+                )
+                pause = f"пауза {start // 60:02}:{start % 60:02}–{end // 60:02}:{end % 60:02} МСК"
+            else:
+                pause = "без ночной паузы"
+            label = f"{val // 3600} ч · {pause}"
+        else:
+            number(val, 15, 180)
+            label = f"{val} сек."
+        if stage == "draft" and "turnClock" not in s:
+            # Preserve the running clock for leagues saved by older versions.
+            s["turnClock"] = dict(seconds=s["seconds"], night=None, serial=0, sent=0)
+        s.update(seconds=val, night=window)
+        return "Лимит на выбор · " + label
     if stage == "lobby":
         if a == "lottery":
             return draw(s, stamp)
@@ -187,15 +209,30 @@ def change(s, d, cat, feed, stamp):
     if stage == "draft":
         if a == "extend":
             game.check(s["deadline"] > stamp or not s["deadline"], "Ход уже завершён")
-            clock = "deadline" if s["deadline"] else "left"
-            game.check(
-                s[clock] - (stamp if s["deadline"] else 0) <= 270, "Максимум 5 минут"
-            )
-            s[clock] += 30
-            return f"Выбор №{len(s['picks']) + 1} · добавлено 30 секунд"
+            left = draft_clock.remaining(s, stamp)
+            if draft_clock.slow(s):
+                game.check(
+                    left + 900 <= draft_clock.current(s)["seconds"] + 3600,
+                    "Можно добавить максимум час сверх лимита",
+                )
+                extra, label = 900, "15 минут"
+            else:
+                game.check(left <= 270, "Максимум 5 минут")
+                extra, label = 30, "30 секунд"
+            if s["deadline"]:
+                s["deadline"] = draft_clock.finish(
+                    draft_clock.night(s), stamp, left + extra
+                )
+            else:
+                s["left"] = left + extra
+            return f"Выбор №{len(s['picks']) + 1} · добавлено {label}"
         if a == "undo":
             return undo(s, pool)
         if a == "forcePick":
+            game.check(
+                not draft_clock.wake_at(draft_clock.night(s), stamp),
+                "Идёт ночная пауза",
+            )
             game.check(not s["deadline"], "Сначала поставьте драфт на паузу")
             idx = game.turn(s)
             game.pick(s, pool, stamp)

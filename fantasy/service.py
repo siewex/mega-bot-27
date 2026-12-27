@@ -9,20 +9,26 @@ import secrets
 import sqlite3
 import time
 from collections import defaultdict
-from datetime import datetime, timedelta, timezone
+from datetime import datetime
 from pathlib import Path
 
-from aiogram.types import BufferedInputFile
+from aiogram.exceptions import TelegramBadRequest
+from aiogram.types import (
+    BufferedInputFile,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    WebAppInfo,
+)
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import ClientSession, web
 
-from . import analytics, avatars, commission, report, rollover
+from . import analytics, avatars, commission, draft_clock, report, rollover
 from . import engine as game
+from .draft_clock import MOSCOW
 from .neon import Feed
 
 BASE = Path(__file__).parent
 LOG = logging.getLogger("mega.fantasy")
-MOSCOW = timezone(timedelta(hours=3))
 STATIC = {
     "app.js": BASE / "app.js",
     "style.css": BASE / "style.css",
@@ -327,7 +333,7 @@ class Store:
 
     def tick(self, stamp):
         for code, s in list(self.rooms.items()):
-            if s["stage"] == "draft" and 0 < s["deadline"] <= stamp:
+            if game.turn_due(s, stamp):
                 copy = json.loads(json.dumps(s))
                 if game.tick(copy, self.catalogs[s["season"]]["players"], stamp):
                     self.put(code, copy)
@@ -342,6 +348,7 @@ class Store:
         forecast_id=None,
         cached_badges=None,
         power_stamp=None,
+        draft_link=None,
     ):
         rooms = [
             dict(
@@ -355,6 +362,16 @@ class Store:
             for k, r in self.rooms.items()
             if admin or game.seat(r, uid) >= 0
         ]
+        if not code and draft_link:
+            # Resolve only among this user's rooms. The link isn't an invitation.
+            code = next(
+                (
+                    room["code"]
+                    for room in rooms
+                    if self.rooms[room["code"]].get("draftLink") == draft_link
+                ),
+                "",
+            )
         s = self.rooms.get(code)
         if not s or (not admin and game.seat(s, uid) < 0):
             s = None
@@ -439,6 +456,10 @@ class Store:
             else [],
         )
         data["room"].pop("predecessor", None)
+        data["room"].pop("turnClock", None)
+        data["room"].pop("draftLink", None)
+        if s["stage"] == "draft":
+            data["room"]["pickClock"] = draft_clock.view(s, data["now"])
         data["room"]["trading"] = game.trading(s)
         if admin:
             data["room"]["bidCount"] = sum(len(game.claims(t)) for t in s["members"])
@@ -467,6 +488,7 @@ class Server:
         self.wakeup = asyncio.Event()
         self.quick_until = 0
         self.draft_retry = 0
+        self.sending_picks = set()
 
     def lobby_notice(self, s, message, skip=None):
         for i, t in enumerate(s["members"]):
@@ -475,7 +497,8 @@ class Server:
 
     def draft_started(self, code):
         s = self.store.rooms[code]
-        self.lobby_notice(s, "Драфт начался. Откройте лигу.", skip=game.turn(s))
+        if not draft_clock.wake_at(draft_clock.night(s), s["startedAt"]):
+            self.lobby_notice(s, "Драфт начался. Откройте лигу.", skip=game.turn(s))
         self.notify(code)
 
     def scheduled_drafts(self, stamp):
@@ -483,7 +506,12 @@ class Server:
             at = s.get("draftAt")
             if s["stage"] != "lobby" or not at:
                 continue
-            if 0 < at - stamp <= 900 and s.get("remindedAt") != at:
+            if (
+                0 < at - stamp <= 900
+                and s.get("remindedAt") != at
+                and not draft_clock.wake_at(s.get("night"), stamp)
+                and not draft_clock.wake_at(s.get("night"), at)
+            ):
                 self.store.put(code, dict(s, remindedAt=at))
                 when = datetime.fromtimestamp(at, MOSCOW).strftime("%d.%m в %H:%M МСК")
                 self.lobby_notice(s, f"Драфт скоро начнётся. Старт {when}.")
@@ -616,15 +644,110 @@ class Server:
         self.tasks.add(task)
         task.add_done_callback(self.tasks.discard)
 
-    async def notice(self, uid, text):
+    async def notice(self, uid, text, draft_link=None):
         try:
+            url = os.getenv("FANTASY_URL", "").strip().rstrip("/")
+            if draft_link and url.startswith("https://"):
+                button = InlineKeyboardButton(
+                    text="🏈 Открыть драфт",
+                    web_app=WebAppInfo(url=f"{url}/?draft={draft_link}"),
+                )
+                try:
+                    await self.bot.send_message(
+                        uid,
+                        text,
+                        reply_markup=InlineKeyboardMarkup(inline_keyboard=[[button]]),
+                    )
+                    return True
+                except TelegramBadRequest:
+                    LOG.warning(
+                        "Fantasy: не удалось отправить кнопку, повторяем с /fantasy"
+                    )
             await self.bot.send_message(uid, text + "\n/fantasy")
+            return True
         except Exception as e:
             LOG.warning("Fantasy notice failed: %s", type(e).__name__)
+            return False
+
+    def pick_notice(self, code, stamp):
+        s = self.store.rooms[code]
+        if s["stage"] != "draft" or not draft_clock.slow(s) or s["deadline"] <= stamp:
+            return
+        clock = s["turnClock"]
+        team = s["members"][game.turn(s)]
+        key = (code, clock["serial"])
+        if (
+            key in self.sending_picks
+            or team.get("bot")
+            or not team["notify"]
+            or clock["sent"] == 2
+            or draft_clock.wake_at(clock["night"], stamp)
+        ):
+            return
+        left = draft_clock.remaining(s, stamp)
+        level = 2 if left <= 3600 else 1
+        if (
+            not left
+            or level <= clock["sent"]
+            or (clock.get("retryLevel") == level and stamp < clock["retryAt"])
+        ):
+            return
+        number = len(s["picks"]) + 1
+        due = datetime.fromtimestamp(s["deadline"], MOSCOW).strftime(
+            "%d.%m в %H:%M:%S МСК"
+        )
+        heading = "🏈 Ваш ход" if level == 1 else "⏳ Ваш ход · последний час"
+        minutes = (left + 59) // 60
+        duration = (f"{minutes // 60} ч " if minutes >= 60 else "") + (
+            f"{minutes % 60} мин" if minutes % 60 else ""
+        )
+        pause = ""
+        if clock["night"]:
+            start, end = clock["night"]
+            pause = f"\nПауза {start // 60:02}:{start % 60:02}–{end // 60:02}:{end % 60:02} МСК."
+        message = (
+            f"{heading} · пик №{number}\n{s['name']} · {team['name']}\n"
+            f"На выбор — {duration.strip()} игрового времени.{pause}\n"
+            f"Автопик {due}.\nСначала бот проверит вашу очередь, затем выберет игрока по ADR."
+        )
+        self.sending_picks.add(key)
+        self.spawn(self.deliver_pick(key, team["uid"], message, level, stamp))
+
+    async def deliver_pick(self, key, uid, message, level, stamp):
+        code, serial = key
+        try:
+            s = self.store.rooms[code]
+            if (
+                s.get("turnClock", {}).get("serial") != serial
+                or not s["deadline"]
+                or not s["members"][game.turn(s)]["notify"]
+            ):
+                return
+            delivered = await self.notice(uid, message, s.get("draftLink"))
+            # Other actions (including consecutive picks by one owner) can occur
+            # while Telegram is answering. Only record delivery on the same pick.
+            latest = self.store.rooms[code]
+            clock = latest.get("turnClock", {})
+            if clock.get("serial") != serial:
+                return
+            if delivered:
+                clock = dict(clock, sent=level, failures=0, retryAt=0)
+            else:
+                failures = min(clock.get("failures", 0) + 1, 3)
+                delay = (60, 300, 900)[failures - 1]
+                clock = dict(
+                    clock, failures=failures, retryLevel=level, retryAt=stamp + delay
+                )
+            self.store.put(code, dict(latest, turnClock=clock))
+        finally:
+            self.sending_picks.discard(key)
 
     def notify(self, code):
         s = self.store.rooms[code]
         if s["stage"] == "draft" and s["deadline"]:
+            if draft_clock.slow(s):
+                self.pick_notice(code, now())
+                return
             t = s["members"][game.turn(s)]
             if t["notify"]:
                 self.spawn(
@@ -731,12 +854,18 @@ class Server:
                 LOG.warning("Недоступна статистика для прогнозов S%s W%s", season, week)
                 break
 
+    def draft_tick(self, stamp):
+        self.scheduled_drafts(stamp)
+        for code in self.store.tick(stamp):
+            self.notify(code)
+        # Also covers reboots, turning on DMs mid-pick and the end of quiet hours.
+        for code in self.store.rooms:
+            self.pick_notice(code, stamp)
+
     async def timer(self):
         while True:
             try:
-                self.scheduled_drafts(now())
-                for code in self.store.tick(now()):
-                    self.notify(code)
+                self.draft_tick(now())
             except Exception:
                 LOG.exception("Fantasy timer")
             await asyncio.sleep(1)
@@ -954,6 +1083,7 @@ class Server:
                 d.get("forecast_id"),
                 d.get("badges"),
                 d.get("powerStamp"),
+                draft_link=d.get("draftLink") if a == "state" else None,
             )
             room = data["room"]
             if room and self.auto and room.get("advanceTo"):

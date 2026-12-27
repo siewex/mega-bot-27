@@ -3,7 +3,7 @@
 import secrets
 from collections import Counter
 
-from . import analytics, playoffs
+from . import analytics, draft_clock, playoffs
 
 SLOTS = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"]
 SIZE = 12
@@ -24,7 +24,7 @@ def label(s):
 def create(data, cat):
     n, start, end = int(data["n"]), int(data["week"]), int(data["end"])
     seconds = int(data.get("seconds", 60))
-    check(n in range(2, 17, 2) and seconds in (30, 60, 90, 120))
+    check(n in range(2, 17, 2) and seconds in (30, 60, 90, 120, *draft_clock.SLOW))
     check(
         max(1, cat["current"]) <= start <= end - 2 and end <= 18,
         "Нужны минимум три недели до конца регулярки",
@@ -37,6 +37,7 @@ def create(data, cat):
         week=start,
         end=end,
         seconds=seconds,
+        night=list(draft_clock.DEFAULT_NIGHT) if seconds in draft_clock.SLOW else None,
         stage="lobby",
         members=[],
         picks=[],
@@ -176,16 +177,27 @@ def pick(s, pool, now, pid=None):
             t.setdefault("queueBefore", {})[pid] = t["queue"].index(pid)
             t["queue"].remove(pid)
     s["picks"].append(dict(team=idx, id=pid, auto=auto))
-    s["deadline"] = now + s["seconds"]
     if len(s["picks"]) == SIZE * s["n"]:
+        s.pop("turnClock", None)
         s.update(stage="season", deadline=0, priority=list(reversed(range(s["n"]))))
         for t in s["members"]:
             t.pop("queueBefore", None)
             t["roster"] = arrange(t["roster"], pool)
+    else:
+        draft_clock.begin(s, now)
+
+
+def turn_due(s, now):
+    return (
+        s["stage"] == "draft"
+        and s["deadline"] > 0
+        and (s["deadline"] <= now or s["members"][turn(s)].get("bot", False))
+        and not draft_clock.wake_at(draft_clock.night(s), now)
+    )
 
 
 def tick(s, pool, now):
-    if s["stage"] == "draft" and 0 < s["deadline"] <= now:
+    if turn_due(s, now):
         pick(s, pool, now)
         bot_turns(s, pool, now)
         s["rev"] += 1
@@ -195,7 +207,12 @@ def tick(s, pool, now):
 
 def bot_turns(s, pool, now):
     # At the end of a snake round the same bot can have two consecutive picks.
-    while s["stage"] == "draft" and s["deadline"] and s["members"][turn(s)].get("bot"):
+    while (
+        s["stage"] == "draft"
+        and s["deadline"]
+        and s["members"][turn(s)].get("bot")
+        and not draft_clock.wake_at(draft_clock.night(s), now)
+    ):
         pick(s, pool, now)
 
 
@@ -623,16 +640,20 @@ def action(s, uid, admin, d, pool, feed, now):
                 s["lottery"]["slots"] = list(range(size))
             elif not s.get("fixedOrder"):
                 secrets.SystemRandom().shuffle(teams)
-            s.update(stage="draft", deadline=now + s["seconds"])
+            s["stage"] = "draft"
+            s["draftLink"] = secrets.token_hex(8)
+            draft_clock.begin(s, now)
             bot_turns(s, pool, now)
         else:
             raise ValueError("Недоступно в лобби")
         return
     if s["stage"] == "draft":
         if a == "pause" and admin and s["deadline"]:
-            s.update(left=max(1, s["deadline"] - now), deadline=0)
+            check(s["deadline"] > now, "Ход уже завершён")
+            s.update(left=draft_clock.remaining(s, now), deadline=0)
         elif a == "resume" and admin and not s["deadline"]:
-            s["deadline"] = now + s["left"]
+            s["deadline"] = draft_clock.finish(draft_clock.night(s), now, s["left"])
+            s["left"] = 0
             bot_turns(s, pool, now)
         elif a == "queue" and me >= 0:
             p = d["id"]
@@ -644,6 +665,10 @@ def action(s, uid, admin, d, pool, feed, now):
                 check(len(q) < 30, "В очереди уже 30 игроков")
                 q.append(p)
         elif a == "pick":
+            check(
+                not draft_clock.wake_at(draft_clock.night(s), now),
+                "Ночная пауза. Можно пополнить очередь",
+            )
             check(
                 s["deadline"] > now and me == turn(s) and len(s["picks"]) == d["at"],
                 "Ход уже изменился",

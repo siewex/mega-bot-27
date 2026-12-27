@@ -120,7 +120,10 @@ let profileId = "",
 const team = (i) => esc(r?.members[i]?.name ?? "—"),
   own = () => r?.members[r.me],
   owner = (id) => r?.members.findIndex((t) => t.roster.includes(id)) ?? -1;
-const mine = () => r?.stage === "draft" && r.me === r.turn && r.deadline > 0;
+const sleeping = () => Boolean(r?.pickClock?.wake);
+const longPick = () => r?.pickClock?.limit >= 3600;
+const mine = () =>
+  r?.stage === "draft" && r.me === r.turn && r.deadline > 0 && !sleeping();
 const openWeek = () => r?.stage === "season" && !r.locked && !r.feed.done;
 const ageText = (a) =>
   a +
@@ -195,6 +198,10 @@ async function api(action, params = {}) {
       action,
       code,
       cached: stamp,
+      draftLink:
+        action === "state" && !data.now
+          ? new URLSearchParams(location.search).get("draft")
+          : undefined,
       forecast_id: scout?.version,
       badges: Object.keys(badges),
       powerStamp,
@@ -297,7 +304,9 @@ async function load(action = "state", params = {}) {
       if (
         profileId &&
         sheet.open &&
-        (before?.rev !== r?.rev || (data.players && data.stamp !== beforeStamp))
+        (before?.rev !== r?.rev ||
+          before?.pickClock?.wake !== r?.pickClock?.wake ||
+          (data.players && data.stamp !== beforeStamp))
       )
         renderProfile();
       if (filterDraft && sheet.open) previewCount();
@@ -448,21 +457,26 @@ function timer() {
   const clock = $("#clock"),
     cell = $(".cellClock");
   if ((!clock && !cell) || !r) return;
-  let seconds = r.deadline
-    ? Math.max(0, Math.ceil(r.deadline - (Date.now() + drift) / 1000))
-    : r.left;
+  const state = r.pickClock;
+  const now = Math.floor((Date.now() + drift) / 1000);
+  const elapsed = Math.max(0, Math.min(now, state?.stop || now) - data.now);
+  const seconds = !r.deadline
+    ? r.left
+    : state
+      ? Math.max(0, state.remaining - (state.wake ? 0 : elapsed))
+      : Math.max(0, r.deadline - now);
   const time =
-    String(Math.floor(seconds / 60)).padStart(2, "0") +
-    ":" +
-    String(seconds % 60).padStart(2, "0");
-  if (cell) cell.textContent = r.deadline ? time : "Пауза";
+    (longPick() ? Math.floor(seconds / 3600) + ":" : "") +
+    [Math.floor(seconds / 60) % 60, seconds % 60].map(twoDigits).join(":");
+  if (cell) cell.textContent = r.deadline && !sleeping() ? time : "Пауза";
   if (!clock) return;
   clock.textContent = time;
   clock.parentElement.style.setProperty(
     "--progress",
-    Math.min(100, (100 * seconds) / r.seconds) + "%",
+    Math.min(100, (100 * seconds) / (state?.limit || r.seconds)) + "%",
   );
-  clock.className = "clock " + (seconds < 11 ? "danger" : "");
+  clock.className =
+    "clock " + (r.deadline && !sleeping() && seconds < 11 ? "danger" : "");
 }
 function switcher() {
   return `<div class="stack">${data.rooms.map((l) => btn("enter:" + l.code, `<div class="grow cut">${esc(l.name)}<small>Сезон ${l.season} · ${phases[l.stage]} · ${l.count}/${l.n}</small></div>${ic("next")}`, "full ghost")).join("")}
@@ -606,7 +620,13 @@ function commissioner() {
               "Порядок выбора",
               r.fixedOrder ? "Задан вручную" : "Случайный при старте",
             ))
-      : "") + item("seconds", "tune", "Время на выбор", r.seconds + " сек.");
+      : "") +
+    item(
+      "seconds",
+      "tune",
+      "Время на выбор",
+      limitText(r.seconds) + (r.night ? " · " + nightText(r.night) : ""),
+    );
   const rules =
     item("advanceMode", "refresh", "Переход недели", auto) +
     item(
@@ -618,9 +638,9 @@ function commissioner() {
         : `До недели ${r.tradeUntil ?? r.end} включительно`,
     );
   const draftActions = draftLive
-    ? `<div class="box stack"><div class="between"><div><small>Выбор №${r.picks.length + 1} · ${r.deadline ? "Идёт драфт" : "Пауза"}</small><b>${team(r.turn)}</b></div><b id="clock"></b></div>
-   <div class="actions">${btn(r.deadline ? "pause" : "resume", r.deadline ? "Пауза" : "Продолжить", "primary slim")}${btn("extend", "+30 сек.", "slim ghost")}</div>
-   <div class="actions">${btn("undo", "Отменить пик", "slim ghost", !!r.deadline || !r.picks.some((p) => !r.members[p.team].bot))}${btn("forcePick", "Автопик", "slim ghost", !!r.deadline)}</div>
+    ? `<div class="box stack"><div class="between"><div><small>Выбор №${r.picks.length + 1} · ${!r.deadline ? "Ручная пауза" : sleeping() ? "Ночная пауза" : "Идёт драфт"}</small><b>${team(r.turn)}</b></div><b id="clock"></b></div>
+   <div class="actions">${btn(r.deadline ? "pause" : "resume", r.deadline ? "Пауза" : "Продолжить", "primary slim")}${btn("extend", longPick() ? "+15 мин" : "+30 сек.", "slim ghost")}</div>
+   <div class="actions">${btn("undo", "Отменить пик", "slim ghost", !!r.deadline || !r.picks.some((p) => !r.members[p.team].bot))}${btn("forcePick", "Автопик", "slim ghost", !!r.deadline || sleeping())}</div>
    <small>Для отмены последнего выбора или автопика поставьте драфт на паузу.</small></div>`
     : "";
   const weekActions = live
@@ -762,7 +782,7 @@ function home() {
       .join("")}${sync}</div>`;
   const lobby = r.stage === "lobby";
   return `<div class="stack"><div class="hero"><div class="kicker">${phases[r.stage]} · ${r.members.length}/${r.n}</div><h1>${esc(r.name)}</h1>
- <p>Недели ${r.start}–${r.end} · 12 раундов · ${r.seconds} сек. на пик</p>
+ <p>Недели ${r.start}–${r.end} · 12 раундов · ${limitText(r.seconds)} на пик</p>
  ${data.admin ? btn("copy", "Код " + esc(code), "ghost slim") : ""}
  ${own() ? btn("notify", ic("bell") + (r.notify ? "Уведомления вкл." : "Уведомлять в ЛС"), "slim " + (r.notify ? "light" : "ghost")) : ""}</div>
  ${data.admin ? btn("page:commissioner", ic("tune") + '<span class="grow">Панель комиссионера</span>' + ic("next"), "adminEntry full") : ""}
@@ -785,6 +805,91 @@ function home() {
 }
 const moscowParts = (ts) =>
   new Date((ts + 3 * 3600) * 1000).toISOString().slice(0, 16).split("T");
+const twoDigits = (n) => String(n).padStart(2, "0");
+const limitText = (limit) =>
+  limit >= 3600 ? limit / 3600 + " ч" : limit + " сек.";
+const minuteText = (m) =>
+  twoDigits(Math.floor(m / 60)) + ":" + twoDigits(m % 60);
+const nightText = (times) => times.map(minuteText).join("–") + " МСК";
+function paceForm() {
+  const long = r.seconds >= 3600;
+  const [start, end] = r.night ?? [0, 540];
+  const choices = [
+    [0, "Быстрый · секунды"],
+    ...[2, 4, 6, 8, 12].map((h) => [h * 3600, "Долгий · " + h + " ч на пик"]),
+  ];
+  popup(
+    "Время на выбор",
+    field("Режим драфта", sel("pace", choices, long ? r.seconds : 0)) +
+      `<div id="shortSettings">${field("От 15 до 180 секунд", intBox("turnLimit", long ? 60 : r.seconds, 15, 180))}</div>
+    <div id="slowSettings">
+    ${field("Ночная пауза", yesNo("quietMode", !long || !!r.night, "Включена", "Без паузы"))}
+    <div id="nightFields" class="planTimes">
+       ${field("Пауза с · МСК", '<input type="time" id="quietStart" value="' + minuteText(start) + '">')}
+       ${field("До · МСК", '<input type="time" id="quietEnd" value="' + minuteText(end) + '">')}
+    </div>
+    <div class="slowInfo">
+      <b>${ic("bell")} Уведомления в Telegram</b>
+      <small>В начале хода и за час до конца. Участникам нужно включить уведомления в лиге.</small>
+      <small id="quietHint">Ночью таймер стоит. Утром отсчёт продолжится с оставшегося времени.</small>
+      <small>Если время вышло, бот выберет игрока из очереди или по ADR.</small>
+    </div></div>` +
+      (r.stage === "draft"
+        ? "<small>Изменения вступят в силу со следующего пика.</small>"
+        : "") +
+      btn("saveSeconds", "Сохранить", "main"),
+  );
+  updatePace();
+}
+function updatePace() {
+  const long = !!numInput("pace");
+  $("#shortSettings").hidden = long;
+  $("#slowSettings").hidden = !long;
+  $("#nightFields").hidden = $("#quietHint").hidden = !numInput("quietMode");
+  const from = $("#quietStart").value,
+    to = $("#quietEnd").value;
+  if (from && to)
+    $("#quietHint").textContent =
+      `С ${from} до ${to} МСК таймер стоит. После паузы отсчёт продолжится с оставшегося времени.`;
+}
+function savePace() {
+  const limit = numInput("pace");
+  if (!limit) return load("seconds", { seconds: numInput("turnLimit") });
+  let night = null;
+  if (numInput("quietMode")) {
+    night = ["quietStart", "quietEnd"].map(
+      (id) => $("#" + id).valueAsNumber / 60000,
+    );
+    if (!night.every(Number.isInteger))
+      return say("Укажите начало и конец паузы");
+    if (night[0] === night[1])
+      return say("Укажите разное время или отключите паузу");
+  }
+  return load("seconds", { seconds: limit, night });
+}
+function slowStatus() {
+  const { wake, night, limit } = r.pickClock;
+  const due = r.deadline ? moscowParts(r.deadline) : null;
+  const line = !due
+    ? "Таймер остановлен вручную"
+    : wake
+      ? "Продолжим в " + moscowParts(wake)[1] + " МСК"
+      : "Автопик " +
+        due[0].slice(5).split("-").reverse().join(".") +
+        " в " +
+        due[1] +
+        " МСК";
+  const detail =
+    wake || !due
+      ? "Ход · " + team(r.turn)
+      : limitText(limit) +
+        " на пик" +
+        (night ? " · Пауза " + night.map(minuteText).join("–") : "");
+  return `<div class="slowStatus between">
+    <div class="grow cut"><b>${line}</b><small class="cut">${detail}</small></div>
+    ${own() ? btn("draftDM", ic("bell") + (r.notify ? "ЛС вкл." : "Включить ЛС"), "slim " + (r.notify ? "light" : "ghost")) : ""}
+   </div>`;
+}
 function draftPreview(fill = r.fillBot, min = r.minHumans ?? r.n) {
   const n = r.members.length,
     odd = n % 2;
@@ -800,6 +905,7 @@ function draftCard() {
   ${at ? `<div><h2>${day.split("-").reverse().join(".")} · ${time} МСК</h2><strong id="draftCountdown"></strong></div>` : "<b>Старт по команде комиссионера</b>"}
   <div><b>${draftPreview()}</b><small>Минимум участников · ${r.minHumans ?? r.n} · ${r.fillBot ? "Бот при нечётном числе" : "Без бота"}</small></div>
   ${r.members.length ? `<div class="between"><b>Готовы · ${readyCount()}</b>${own() ? btn("ready", own().ready ? "Снять отметку" : "Готов к драфту", own().ready ? "slim ghost" : "slim primary") : ""}</div><small>Отметка для связи. На старт драфта не влияет.</small>` : ""}
+  ${r.seconds >= 3600 ? `<div class="slowInfo"><b>${limitText(r.seconds)} на пик · ${r.night ? "пауза " + nightText(r.night) : "без паузы"}</b><small>Бот напишет в начале хода и за час до автопика. Отправьте /start боту в личку и включите уведомления в лобби.</small></div>` : ""}
   ${r.draftIssue ? `<small class="warn">${esc(r.draftIssue)}</small>` : ""}
   </section>`;
 }
@@ -969,13 +1075,14 @@ function draft() {
             )
         : picker();
   return `<div class="draftRoom ${expanded ? "bigBoard" : ""}">
-  <div class="hero between draftHead">
+  <div class="hero between draftHead ${longPick() ? "slowHead" : ""} ${sleeping() && r.deadline ? "asleep" : ""}">
    <div class="grow draftTitle">
     <div><div class="kicker"><i class="dot"></i>Раунд ${Math.floor(k / n) + 1}/12 &nbsp; · &nbsp; Пик ${k + 1}</div>
-    <h1 class="cut">${!r.deadline ? "Пауза" : mine() ? "Ваш ход" : team(r.turn)}</h1></div>
+    <h1 class="cut">${!r.deadline ? "Пауза" : sleeping() ? "Ночная пауза" : mine() ? "Ваш ход" : team(r.turn)}</h1></div>
     <small class="cut draftLast">${recent}</small>
    </div>
    <div class="timer"><span id="clock" class="clock"></span></div>
+   ${longPick() ? slowStatus() : ""}
   </div>
   <div class="strip">${seats}</div>
   ${board()}
@@ -1869,7 +1976,11 @@ function renderProfile() {
       ) +
       btn(
         "pick:" + p.id,
-        mine() ? "Выбрать на драфте" : "Ждём вашего хода",
+        mine()
+          ? "Выбрать на драфте"
+          : sleeping()
+            ? "Ночная пауза"
+            : "Ждём вашего хода",
         "main",
         !mine(),
       );
@@ -1982,6 +2093,12 @@ document.addEventListener("change", (e) => {
       $("#minimumField").innerHTML = "";
       refreshPlan();
       return;
+    case "pace":
+    case "quietMode":
+    case "quietStart":
+    case "quietEnd":
+      updatePace();
+      return;
     case "draftMin":
     case "draftMode":
       refreshPlan();
@@ -1993,6 +2110,7 @@ document.addEventListener("change", (e) => {
       mockRows();
       return;
     case "n":
+    case "secs":
       timePreview();
       return;
     case "give":
@@ -2101,7 +2219,7 @@ document.addEventListener("click", async (e) => {
             "Время на пик",
             sel(
               "secs",
-              [30, 60, 90, 120].map((x) => [x, x + " сек."]),
+              [30, 60, 90, 120, 14400].map((x) => [x, limitText(x)]),
               60,
             ),
           ) +
@@ -2236,15 +2354,17 @@ document.addEventListener("click", async (e) => {
         until: numInput("tradeDeadline"),
       });
     case "seconds":
-      popup(
-        "Время на выбор",
-        field("От 15 до 180 секунд", intBox("turnLimit", r.seconds, 15, 180)) +
-          "<small>Изменения вступят в силу со следующего выбора.</small>" +
-          btn("saveSeconds", "Сохранить", "main"),
-      );
-      return;
+      return paceForm();
     case "saveSeconds":
-      return load("seconds", { seconds: numInput("turnLimit") });
+      return savePace();
+    case "draftDM":
+      return confirmOp(
+        "notify",
+        r.notify ? "Отключить уведомления?" : "Включить уведомления?",
+        r.notify
+          ? "Личные уведомления этой лиги будут отключены."
+          : "Сначала отправьте боту /start в личку. Он напишет в начале вашего хода и за час до автопика. Вы также получите уведомления лиги.",
+      );
     case "order":
       orderForm();
       return;
@@ -2992,7 +3112,9 @@ function timePreview() {
   };
   $("#timing").innerHTML =
     s.end >= s.start + 2 && s.end <= 18
-      ? seasonStrip(s)
+      ? (+$("#secs").value === 14400
+          ? '<p class="small light">Пауза с 00:00 до 09:00 МСК. Время можно изменить в панели комиссионера.</p>'
+          : "") + seasonStrip(s)
       : '<small class="warn">Нужны минимум три недели</small>';
 }
 function oldSeasons() {

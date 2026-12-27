@@ -1639,6 +1639,121 @@ header button {
   position: relative;
   font-size: 23px;
 }
+.draftRoom .slowHead {
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.slowHead .draftTitle {
+  min-width: 0;
+}
+.slowHead .timer {
+  width: 98px;
+  height: 48px;
+  border-radius: 12px;
+  background: #080f20a8;
+  box-shadow: inset 0 0 0 1px #ffffff15;
+  overflow: hidden;
+}
+.slowHead .timer:before {
+  inset: auto 0 0;
+  height: 3px;
+  border-radius: 0;
+  background: linear-gradient(
+    to right,
+    var(--teal) var(--progress, 100%),
+    #ffffff20 0
+  );
+}
+.draftRoom .slowHead .timer .clock {
+  font-size: 23px;
+  letter-spacing: 1px;
+  font-variant-numeric: tabular-nums;
+}
+.slowStatus {
+  flex: 0 0 100%;
+  padding-top: 9px;
+  border-top: 1px solid #ffffff20;
+  font-size: 13px;
+}
+.slowStatus small {
+  margin-top: 3px;
+  font-size: 11px;
+  letter-spacing: 0;
+  color: #c2cede;
+}
+.slowStatus button {
+  flex: none;
+  font-size: 12px;
+  padding: 9px;
+}
+.slowStatus svg,
+.slowInfo svg {
+  width: 16px;
+  height: 16px;
+}
+.hero.asleep {
+  background:
+    radial-gradient(ellipse at 92% -10%, #524b8a, transparent 70%),
+    linear-gradient(115deg, #1d2341, #1a2039);
+  --teal: #bfb5ff;
+}
+.asleep .dot {
+  animation: none;
+}
+#slowSettings:not([hidden]) {
+  display: grid;
+  min-width: 0;
+  gap: 13px;
+}
+#slowSettings .planTimes:not([hidden]) {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+.slowInfo {
+  padding: 13px;
+  background: #53f4d00a;
+  border: 1px solid #53f4d028;
+  border-radius: 13px;
+}
+.slowInfo b {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  color: var(--teal);
+  font-size: 14px;
+}
+.slowInfo small {
+  margin-top: 7px;
+  line-height: 1.45;
+}
+.slowInfo [hidden] {
+  display: none;
+}
+@media (min-width: 900px) {
+  .draftRoom .slowHead {
+    flex-wrap: nowrap;
+    gap: 18px;
+  }
+  .slowStatus {
+    flex: 0 0 auto;
+    border: 0;
+    padding: 0;
+    gap: 18px;
+  }
+}
+@media (max-width: 365px) {
+  .draftRoom .slowHead {
+    padding: 12px;
+  }
+  .slowHead .timer {
+    width: 86px;
+  }
+  .slowHead .kicker {
+    letter-spacing: 0.6px;
+  }
+  .slowHead h1 {
+    font-size: 21px;
+  }
+}
 .strip,
 .tabs,
 .filters,
