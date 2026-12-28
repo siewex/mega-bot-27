@@ -52,7 +52,9 @@ const empty = (t) => `<div class="empty">${t}</div>`;
 const tag = (t) => `<span class="tag ${t}">${t}</span>`;
 const metrics = (a) =>
   `<div class="metrics">${a.map(([v, k]) => `<div><b>${v ?? "—"}</b><small>${k}</small></div>`).join("")}</div>`;
-const slot = (i) => ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"][i] || "BN";
+const startingSlots = ["QB", "RB", "RB", "WR", "WR", "TE", "FLEX"];
+const rosterSize = 12;
+const slot = (i) => startingSlots[i] || "BN";
 const phases = {
   lobby: "Сбор участников",
   draft: "Драфт",
@@ -214,6 +216,17 @@ async function api(action, params = {}) {
   return response.json();
 }
 function goto(p) {
+  if (
+    r?.stage === "draft" &&
+    ((page === "draft" && p === "roster") ||
+      (page === "roster" && p === "draft"))
+  ) {
+    page = p;
+    teamView = r.me >= 0 ? r.me : 0;
+    window.scrollTo(0, 0);
+    draw(true);
+    return;
+  }
   if (p === "commissioner") adminPane = "main";
   page = p;
   tablePane = "ranks";
@@ -1097,16 +1110,140 @@ function draft() {
   </div>
   <div class="strip">${seats}</div>
   ${board()}
-  <div class="draftTabs">${tools}</div>
+  <div class="draftTabs">${own() ? draftShortcut() : ""}${tools}</div>
   ${expanded ? "" : '<div class="draftPool">' + list + "</div>" + draftSide()}
   </div>`;
 }
-function draftSide() {
+// Mirror engine.arrange on a copy. During the draft the server stores pick order.
+function draftLayout(ids) {
+  const rest = [...ids];
+  const starters = startingSlots.map((name) => {
+    const index = rest.findIndex((id) => fitsPosition(by[id], name));
+    return index < 0 ? null : rest.splice(index, 1)[0];
+  });
+  const slots = [...starters, ...rest];
+  while (slots.length < rosterSize) slots.push(null);
+  const missing = startingSlots.filter((_, i) => !starters[i]);
+  const needs = [...new Set(missing)]
+    .map((name) => {
+      const n = missing.filter((x) => x === name).length;
+      return (n > 1 ? n + " " : "") + name;
+    })
+    .join(" · ");
+  return {
+    slots,
+    needs,
+    filled: startingSlots.length - missing.length,
+    bench: rest.length,
+  };
+}
+function draftFit(ids, p) {
+  const limit = { QB: 2, RB: 6, TE: 4 }[p.pos];
+  if (limit && ids.filter((id) => by[id].pos === p.pos).length >= limit)
+    return { error: "Уже достигнут лимит · " + limit + " " + p.pos };
+  const layout = draftLayout([...ids, p.id]);
+  if (layout.bench > rosterSize - startingSlots.length)
+    return { error: "Оставьте место в старте · " + draftLayout(ids).needs };
+  const key = slot(layout.slots.indexOf(p.id));
+  return { label: key === "BN" ? "Запас" : "Старт · " + key };
+}
+function draftShortcut() {
   const m = own();
-  if (!m) return "";
-  return `<aside class="draftSide"><div class="row">${badge(r.me, 32)}<b class="cut grow">${team(r.me)}</b><span class="light">${m.roster.length}/12</span></div>
-  ${m.roster.map((id, i) => btn("profile:" + id, '<span class="small">' + (i + 1) + "</span>" + tag(by[id].pos) + '<b class="grow cut">' + esc(by[id].name) + "</b><small>" + esc(by[id].team) + "</small>", "plain full")).join("") || empty("Здесь появятся ваши игроки")}
-  </aside>`;
+  const plan = draftLayout(m.roster);
+  return btn(
+    "page:roster",
+    `${ic("roster")}<span class="grow"><b>Мой состав <strong>${m.roster.length}/12</strong></b>
+    <small>${plan.needs ? "В старт нужны · " + plan.needs : "Старт собран · Запас " + plan.bench + "/5"}</small></span>${ic("next")}`,
+    "draftShortcut",
+  );
+}
+function draftSide() {
+  if (!own()) return "";
+  return `<aside class="draftSide">${draftShortcut()}${draftSlots(r.me, draftLayout(own().roster))}</aside>`;
+}
+function draftSlots(index, plan) {
+  const entries = new Map(r.picks.map((pick, k) => [pick.id, k]));
+  const row = (id, i) => {
+    const key = slot(i),
+      reserve = key === "BN";
+    const place = `<span class="slotFlag ${key}">${reserve ? "ЗАП" : key}</span>`;
+    if (!id) {
+      const canChoose = index === r.me && index >= 0;
+      const text =
+        key === "FLEX" ? "RB, WR или TE" : reserve ? "Любая позиция" : key;
+      const content =
+        place +
+        `<span class="grow">${canChoose ? (reserve ? "Подобрать в запас" : "Подобрать " + text) : "Свободно · " + text}</span>`;
+      return canChoose
+        ? btn(
+            "findSlot:" + (reserve ? "all" : key),
+            content + ic("plus"),
+            "slotEmpty",
+          )
+        : `<div class="slotEmpty">${content}</div>`;
+    }
+    const p = by[id],
+      k = entries.get(id);
+    const pickText =
+      k === undefined
+        ? ""
+        : (r.picks[k].auto ? "Автопик " : "Пик ") + pickLabel(k);
+    const role = depthRole(p);
+    const clubRole = role ? roleTag(p) : '<span class="missingRole">—</span>';
+    return `<div class="slotTaken">
+      ${btn("profile:" + id, place + face(p) + `<span class="grow"><b>${esc(p.name)}</b><small>${esc(p.team)} · ${pickText} ${availability(p)}</small></span>`, "slotProfile")}
+      ${btn("playerDepth:" + id, clubRole + ic("next"), "slotDepth", false, "Деп-чарт · " + p.name + " · " + p.team + " · " + (role || "нет прогноза"))}
+    </div>`;
+  };
+  return plan.slots
+    .map((id, i) => {
+      const heading =
+        i === 0
+          ? "Старт · " + plan.filled + "/7"
+          : i === startingSlots.length
+            ? "Запас · " + plan.bench + "/5"
+            : "";
+      return (
+        (heading
+          ? `<div class="slotHeading between"><b>${heading}</b>${btn("explainDepth", "Деп-чарт " + ic("down"), "plain", false, "Как читать деп-чарт")}</div>`
+          : "") + row(id, i)
+      );
+    })
+    .join("");
+}
+function draftRoster(t) {
+  const plan = draftLayout(t.roster);
+  const ownTeam = teamView === r.me;
+  const live = !r.deadline
+    ? "Пауза"
+    : sleeping()
+      ? "Ночная пауза"
+      : mine()
+        ? "Ваш ход"
+        : "Ход · " + team(r.turn);
+  return `<div class="draftRoster">
+    ${btn("page:draft", ic("next") + '<b>К драфту</b><span class="grow cut">' + live + '</span><span id="clock"></span>', "backToDraft" + (mine() ? " active" : ""))}
+    <div class="hero rosterSummary">
+      <div class="between">${badge(teamView, 40)}
+        <div class="grow"><label class="teamPicker"><b class="cut">${team(teamView)}</b>${ic("down")}
+        ${sel(
+          "team",
+          r.members.map((m, i) => [i, m.name + (i === r.me ? " · Вы" : "")]),
+          teamView,
+        )}</label>${contact(teamView, true)}</div>
+        <strong>${t.roster.length}<span>/12</span></strong>
+      </div>
+      <div class="rosterMeter" aria-hidden="true">${plan.slots.map((id, i) => `<i class="${id ? by[id].pos : ""}" title="${slot(i)}"></i>`).join("")}</div>
+      <b class="rosterNeed">${plan.needs ? "В старт нужны · " + plan.needs : "Старт собран"}</b>
+      <small>FLEX — ещё один RB, WR или TE. В запасе 5 мест.</small>
+      <small>Максимум на всю команду · 2 QB, 6 RB и 4 TE.</small>
+    </div>
+    <div class="between rosterGuide"><span>Слева — место в Fantasy. Справа — прогноз роли в клубе. Нажмите на роль, чтобы увидеть конкурентов.</span>
+       ${!ownTeam && own() ? btn("page:roster", "Мой состав", "slim light") : btn("slotHelp", "Правила", "slim light")}</div>
+    ${draftSlots(teamView, plan)}
+    <p class="small">Игроки распределены по порядку пиков. После драфта можно изменить старт до блокировки составов.</p>
+    ${ownTeam ? btn("avatar", "Изменить аватарку", "full ghost") : ""}
+    </div>`;
 }
 function pickLabel(k) {
   return Math.floor(k / r.n) + 1 + "." + String((k % r.n) + 1).padStart(2, "0");
@@ -1153,7 +1290,7 @@ function pickTile(round, col) {
   const short = p.name.replace(/^(\S)\S*\s+/u, "$1. ");
   return `<button type="button" class="pickTile selectedPick ${p.pos}" data-op="profile:${esc(p.id)}" data-slot="${k}" ${mark} aria-label="${esc([label, r.members[col].name, p.name, p.pos, p.team, pick.auto ? "автопик" : ""].join(" "))}">
    <b class="pickName">${esc(short)}</b>${num}
-   <span class="pickClub"><b>${esc(p.pos)}</b> · ${esc(p.team)}</span>
+   <span class="pickClub"><b>${esc(r.stage === "draft" ? depthRole(p) || p.pos : p.pos)}</b> · ${esc(p.team)}</span>
    ${direction}${pick.auto ? '<span class="pickAuto">АВТО</span>' : ""}${draftPhoto(p)}
   </button>`;
 }
@@ -1270,7 +1407,7 @@ function showNextPick() {
   if (card) card.classList.add("pickArrived");
   const who = team(pick.team);
   pickNews.innerHTML = `<div class="newsCard ${p.pos}" style="--life:${ms}ms">
-    <div class="newsNumber"><b>${pickLabel(k)}</b><span>${esc(p.pos)}</span></div>
+    <div class="newsNumber"><b>${pickLabel(k)}</b><span>${esc(depthRole(p) || p.pos)}</span></div>
     <div class="newsCopy">
     <span class="newsFlag">${pick.auto ? "Автопик" : pick.team === r.me ? "Ваш выбор" : "Пик"} №${k + 1} · ${esc(p.team)}</span>
     <strong class="cut">${esc(p.name)}</strong>
@@ -1364,8 +1501,9 @@ function playerRow(p, index = null, slotName = "") {
             ? "OVR"
             : "ADR " + (p.adr ?? "—");
   let selected = chosen === p.id;
+  const blocked = drafting && draftFit(own().roster, p).error;
   return `<div class="player" ${selected ? 'style="background:#1b3c40"' : ""}><span class="rank">${slotName ? tag(slotName) : (index ?? p.adr ?? "–")}</span>
- ${btn("profile:" + p.id, face(p) + `<div class="grow"><div class="pname cut">${esc(p.name)}</div><div class="meta">${roleTag(p)} ${esc(p.team)} ${availability(p) || (p.pro === 0 ? " · NEW" : "")}</div></div>`, "grow")}
+ ${btn("profile:" + p.id, face(p) + `<div class="grow"><div class="pname cut">${esc(p.name)}</div><div class="meta">${roleTag(p)} ${esc(p.team)} ${availability(p) || (blocked ? '<span class="warn">Лимит</span>' : p.pro === 0 ? " · NEW" : "")}</div></div>`, "grow")}
  <div class="points">${metric}<small>${esc(secondary)}</small></div>
  ${drafting ? btn("queue:" + p.id, ic("star"), "star " + (queued ? "chosen" : ""), false, queued ? "Убрать из очереди" : "В очередь") : slotName && r.me === teamView && canPlay() && openWeek() ? btn("swap:" + p.id, ic(selected ? "check" : "trade"), "star", false, "Заменить") : btn("profile:" + p.id, ic("next"), "star", false, "Профиль")}</div>`;
 }
@@ -1399,8 +1537,10 @@ function availability(p) {
           : "";
   return label ? `<span class="danger">${label}</span>` : "";
 }
+const depthRole = (p) =>
+  p.depth && !p.inactive && !out(p) ? p.pos + p.depth : "";
 function roleTag(p) {
-  const role = p.depth && !p.inactive && !out(p) ? p.pos + p.depth : p.pos;
+  const role = depthRole(p) || p.pos;
   return `<span class="tag ${p.pos}" title="Ориентировочная роль в клубе">${role}</span>`;
 }
 const clubList = () =>
@@ -1723,7 +1863,7 @@ function depthBlock(abbr, role, selected = "") {
 }
 function depthView() {
   const teams = clubList();
-  if (!teams.length || !teams.some((p) => p.depth))
+  if (!teams.length || !players.some((p) => depthRole(p)))
     return empty("Нет данных по ролям. Дождитесь обновления ростеров.");
   const current =
     teams.find((p) => p.team === depthTeam) ||
@@ -1748,19 +1888,21 @@ function depthView() {
  }</div>`;
 }
 function depthProfile(p) {
-  if (p.inactive || p.volume == null)
+  if (p.inactive || (p.volume == null && !p.depth))
     return empty("Нет актуальных данных по клубу");
   return `<div class="stack"><div class="between"><div><b>${esc(p.clubName || p.team)} · прогноз</b><small>${volumePeriod()}</small></div>${btn("fullChart:" + p.team, "Весь клуб " + ic("next"), "slim light")}</div>
+ <div class="small">${depthRole(p) ? `${roleTag(p)} ${esc(p.name)} · №${p.depth} среди ${p.pos} в ${esc(p.team)}` : "Место в клубе пока не оценено"}</div>
  ${depthBlock(p.team, p.pos, p.id)}<p class="small">${depthHint}</p></div>`;
 }
 function roster() {
   const t = r.members[teamView];
   if (!t) return empty("Команды пока нет");
+  if (r.stage === "draft") return draftRoster(t);
   const extras = canPlay() && r.me === teamView && openWeek();
   let lines = t.roster
     .map(
       (p, i) =>
-        `${i === 7 && r.stage !== "draft" ? '<div class="subhead">Запас</div>' : ""}${playerRow(by[p], null, r.stage === "draft" ? "#" + (i + 1) : slot(i))}`,
+        `${i === 7 ? '<div class="subhead">Запас</div>' : ""}${playerRow(by[p], null, slot(i))}`,
     )
     .join("");
   return `<div class="stack">${sel(
@@ -1769,7 +1911,7 @@ function roster() {
     teamView,
   )}
  <div class="row rosterHead">${badge(teamView, 54)}<div class="grow cut">${contact(teamView)}</div>${r.me === teamView && r.stage !== "done" ? btn("avatar", "Аватарка", "slim ghost") : ""}</div>
- <div class="between"><h2>${t.bye ? "Сразу в полуфинале" : r.stage === "draft" ? "Выбрано " + t.roster.length + "/12" : labelWeek()}</h2><b class="light">${num(r.points[teamView])} FP</b></div>
+ <div class="between"><h2>${t.bye ? "Сразу в полуфинале" : labelWeek()}</h2><b class="light">${num(r.points[teamView])} FP</b></div>
  ${
    extras
      ? `<div class="box stack">${budgetPanel()}
@@ -1976,7 +2118,9 @@ function renderProfile() {
   let i = owner(p.id),
     queued = r?.queue?.includes(p.id),
     actions = "";
-  if (own() && i < 0 && r.stage === "draft" && !p.inactive)
+  let fit = null;
+  if (own() && i < 0 && r.stage === "draft" && !p.inactive) {
+    fit = draftFit(own().roster, p);
     actions =
       btn(
         "queue:" + p.id,
@@ -1987,14 +2131,17 @@ function renderProfile() {
       ) +
       btn(
         "pick:" + p.id,
-        mine()
-          ? "Выбрать на драфте"
-          : sleeping()
-            ? "Ночная пауза"
-            : "Ждём вашего хода",
+        fit.error
+          ? "Пик недоступен"
+          : mine()
+            ? "Выбрать на драфте"
+            : sleeping()
+              ? "Ночная пауза"
+              : "Ждём вашего хода",
         "main",
-        !mine(),
+        !mine() || !!fit.error,
       );
+  }
   if (
     openWeek() &&
     canPlay() &&
@@ -2025,9 +2172,10 @@ function renderProfile() {
     first = name.shift();
   modal(`<div class="portrait" data-no="${Number(p.no)}" style="--team:${colors[p.team] || "#344d82"}">${photo(p, "headshot")}
  <div class="ovr"><b>${p.ovr}</b> OVR</div>
- <h1>${esc(first)}<br>${esc(name.join(" "))}</h1><div class="meta"><img alt="" src="${esc(club(p))}">${esc(p.team)} · ${p.pos}${!p.inactive && p.depth ? p.depth : ""} · #${p.no} · ${ageText(p.age)}</div></div>
+ <h1>${esc(first)}<br>${esc(name.join(" "))}</h1><div class="meta"><img alt="" src="${esc(club(p))}">${esc(p.team)} · ${esc(depthRole(p) || p.pos)} · #${p.no} · ${ageText(p.age)}</div></div>
  <div class="pad" style="padding-top:0">
  <div class="between small"><span class="${i < 0 ? "light" : "blue"}">${p.inactive ? "Вне ростера" : i >= 0 ? "В составе · " + team(i) : r ? "Свободен" : "MEGA"}</span><span class="right">${p.injury ? "Травма · " + p.injury + " нед." : availability(p) || "ADR №" + (adr ?? "—") + (adr ? " · №" + relative + " среди " + p.pos : "")}${r?.adp?.[p.id] ? " · ADP " + r.adp[p.id] : ""}</span></div>
+ ${fit ? `<p class="draftFit ${fit.error ? "warn" : "light"}">${fit.error ? esc(fit.error) : "После выбора в Fantasy · " + fit.label}</p>` : ""}
  ${extraButtons(p)}
  ${tabs(
    "prof",
@@ -2549,10 +2697,30 @@ document.addEventListener("click", async (e) => {
       pane = "depth";
       window.scrollTo(0, 0);
       break;
+    case "findSlot":
+      if (r?.stage !== "draft" || !own()) return;
+      if (page !== "draft") goto("draft");
+      pane = "pool";
+      q = "";
+      criteria = {};
+      pos = v;
+      limit = 35;
+      draw(true);
+      if (innerWidth >= 900)
+        $(".draftTabs")?.scrollIntoView({ block: "start" });
+      else window.scrollTo(0, 0);
+      return;
+    case "slotHelp":
+      return popup(
+        "Как собрать состав",
+        "<p><b>12 игроков, 12 раундов.</b> В старте 1 QB, 2 RB, 2 WR, 1 TE и ещё один RB, WR или TE на FLEX. Пять остальных игроков в запасе.</p>" +
+          "<p>Кикеров и защиту не выбираем. На весь состав максимум 2 QB, 6 RB и 4 TE. Отдельного лимита WR нет. Оставьте место для всех стартовых позиций.</p>" +
+          "<p>Нажмите на свободное место, чтобы найти кандидатов, или на имя выбранного игрока, чтобы открыть его профиль.</p>",
+      );
     case "explainDepth":
       popup(
         "Как читается деп-чарт",
-        `<p>${depthHint}</p><p>QB — попытки паса. RB — выносы и приёмы. WR и TE — приёмы. Цветная полоса показывает объём относительно лидера на позиции. Номер рядом с позицией — место в клубе. Игроки, занятые в Fantasy, сохраняют свои места в клубе.</p>`,
+        `<p><b>RB2</b> — второй среди бегущих своего клуба по прогнозу. Роль в клубе не зависит от того, поставите вы игрока в старт Fantasy или в запас. Прочерк означает, что прогноза нет.</p><p>${depthHint}</p><p>QB — попытки паса. RB — выносы и приёмы. WR и TE — приёмы. Цветная полоса показывает объём относительно лидера на позиции. Номер рядом с позицией — место в клубе. Игроки, занятые в Fantasy, сохраняют свои места в клубе.</p>`,
       );
       return;
     case "pos":
@@ -2590,9 +2758,10 @@ document.addEventListener("click", async (e) => {
       $("#query").style.display = "block";
       $("#query").focus();
       return;
+    case "playerDepth":
     case "profile":
       profileId = v;
-      profileTab = "overview";
+      profileTab = op === "playerDepth" ? "depth" : "overview";
       profilePrev =
         pane !== "depth" && (page === "draft" || page === "stats") && prev;
       sheet.scrollTop = 0;

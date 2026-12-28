@@ -285,6 +285,281 @@ button.powerRow.ownRow {
     gap: 6px;
   }
 }
+/* Live fantasy slots and projected Madden roles */
+.draftShortcut {
+  display: flex;
+  width: 100%;
+  gap: 11px;
+  margin-top: 10px;
+  padding: 10px 12px;
+  background: linear-gradient(115deg, #182c41, #132438);
+  border: 1px solid #28485b;
+  text-align: left;
+}
+.draftShortcut svg {
+  color: var(--teal);
+}
+.draftShortcut strong {
+  color: var(--teal);
+  margin-left: 5px;
+}
+.draftShortcut small {
+  color: #b6cadd;
+  font-size: 12px;
+  font-weight: 480;
+}
+.draftRoster .backToDraft {
+  width: 100%;
+  padding: 9px 5px;
+  margin-bottom: 8px;
+  position: sticky;
+  top: 0;
+  z-index: 3;
+  border-radius: 0;
+  background: var(--ink);
+  color: var(--teal);
+}
+.backToDraft svg {
+  transform: rotate(180deg);
+  width: 16px;
+}
+.backToDraft span {
+  text-align: right;
+  color: #c1d0e5;
+  font-size: 12px;
+}
+.backToDraft.active span {
+  color: var(--teal);
+}
+.backToDraft #clock {
+  font-size: 17px;
+  font-family: Anton, Impact, sans-serif;
+  letter-spacing: 1px;
+}
+.backToDraft #clock.danger {
+  color: #ff879d;
+}
+.rosterSummary .handle {
+  display: block;
+  font-size: 12px;
+}
+.rosterSummary .teamPicker {
+  margin: 0;
+  gap: 6px;
+  min-height: 25px;
+}
+.rosterSummary strong {
+  font-size: 26px;
+  font-weight: 860;
+  letter-spacing: -0.9px;
+  color: var(--teal);
+}
+.rosterSummary strong span {
+  font-size: 17px;
+  color: #d4e4ee;
+  letter-spacing: -0.3px;
+}
+.rosterMeter {
+  display: flex;
+  gap: 4px;
+  margin: 13px 0;
+}
+.rosterMeter i {
+  height: 6px;
+  flex: 1;
+  background: var(--pos, #ffffff20);
+  border-radius: 4px;
+}
+.rosterMeter i:nth-child(8) {
+  margin-left: 6px;
+}
+.rosterNeed {
+  font-size: 14px;
+  display: block;
+  margin-bottom: 6px;
+}
+.rosterSummary small {
+  font-size: 12px;
+  line-height: 1.35;
+  color: #bfd0de;
+}
+.rosterGuide {
+  padding: 12px 0 0;
+  color: #a6bad3;
+  font-size: 12px;
+  line-height: 1.4;
+}
+.rosterGuide button {
+  flex: none;
+  font-size: 12px;
+}
+.slotHeading {
+  padding: 13px 0 7px;
+}
+.slotHeading b {
+  font-weight: 770;
+  font-size: 15px;
+}
+.slotHeading button {
+  font-size: 12px;
+  color: #abc0d8;
+  gap: 3px;
+}
+.slotHeading svg {
+  width: 13px;
+  height: 13px;
+}
+.slotTaken,
+.slotEmpty {
+  display: flex;
+  align-items: center;
+  width: 100%;
+  min-width: 0;
+  border: 1px solid #23324a;
+  border-radius: 12px;
+  background: #141f33;
+  margin-bottom: 5px;
+}
+.slotFlag {
+  width: 38px;
+  flex: none;
+  background: var(--pos, #304362);
+  color: #0a1a2c;
+  font-size: 11px;
+  font-weight: 880;
+  border-radius: 6px;
+  text-align: center;
+  padding: 6px 0;
+}
+.slotFlag.BN {
+  color: #c3d3ee;
+}
+.slotEmpty {
+  gap: 10px;
+  padding: 10px;
+  min-height: 47px;
+  border: 1px dashed #35445e;
+  background: #101a2b;
+  color: #aabed8;
+  font-size: 13px;
+  text-align: left;
+}
+.slotEmpty svg {
+  width: 18px;
+  height: 18px;
+  color: var(--teal);
+}
+.slotEmpty .slotFlag {
+  background: color-mix(in srgb, var(--pos, #c3d3ee) 12%, transparent);
+  color: var(--pos, #c3d3ee);
+}
+.slotProfile,
+.slotDepth {
+  background: none;
+  text-align: left;
+  gap: 9px;
+  padding: 9px 0 9px 10px;
+}
+.slotProfile {
+  flex: 1;
+}
+.slotProfile b {
+  display: block;
+  overflow-wrap: anywhere;
+  letter-spacing: -0.15px;
+}
+.slotProfile small {
+  font-weight: 480;
+  font-size: 11px;
+  color: #a6bad3;
+}
+.slotProfile .face {
+  width: 35px;
+  height: 35px;
+}
+.slotProfile .face img.badge {
+  width: 16px;
+  height: 16px;
+}
+.slotDepth {
+  flex: none;
+  align-self: stretch;
+  gap: 3px;
+  padding: 8px 8px 8px 5px;
+}
+.slotDepth svg {
+  width: 15px;
+  height: 15px;
+  color: #9badc9;
+}
+.slotDepth .tag {
+  font-size: 12px;
+  padding: 5px 7px;
+}
+.slotDepth .missingRole {
+  width: 33px;
+  text-align: center;
+  color: #91a5bd;
+}
+.draftRoster p {
+  margin: 14px 0;
+}
+.draftSide .slotProfile .face {
+  display: none;
+}
+.draftSide .slotProfile b {
+  font-size: 13px;
+}
+.draftSide .slotProfile,
+.draftSide .slotEmpty {
+  padding-block: 7px;
+}
+@media (min-width: 1120px) {
+  .draftSide .slotProfile .face {
+    display: block;
+  }
+}
+@media (max-width: 380px) {
+  .draftRoom:not(.bigBoard) > .strip {
+    margin-bottom: 0;
+  }
+  .slotProfile {
+    gap: 6px;
+    padding-left: 7px;
+    font-size: 13px;
+  }
+  .slotProfile .face {
+    width: 30px;
+    height: 30px;
+  }
+  .slotDepth {
+    padding-right: 4px;
+  }
+  .rosterSummary.hero {
+    padding: 12px;
+  }
+  .rosterSummary .teamPicker b {
+    font-size: 16px;
+  }
+  .draftRoster .slotFlag {
+    width: 33px;
+    font-size: 10px;
+  }
+  .draftRoster .slotEmpty {
+    padding-left: 7px;
+  }
+}
+.draftFit {
+  font-size: 13px;
+  margin: 10px 0 0;
+  line-height: 1.35;
+}
+.draftFit .tag {
+  margin-right: 4px;
+}
+.draftRoom .draftTabs .draftShortcut + .tabs {
+  margin-top: 6px;
+}
 /* Draft room */
 .draftRoom {
   display: grid;
@@ -768,17 +1043,21 @@ button.powerRow.ownRow {
     padding-left: 22px;
     border-left: 1px solid var(--line);
   }
-  .draftSide > .row {
-    height: 46px;
+  .draftRoom:not(.bigBoard) .draftTabs .draftShortcut {
+    display: none;
   }
-  .draftSide > .plain {
-    padding: 9px 2px;
-    border-radius: 0;
-    border-bottom: 1px solid var(--line);
-    font-size: 13px;
+  .draftSide .draftShortcut {
+    margin-top: 0;
   }
-  .draftSide > .plain .small {
-    width: 20px;
+  .draftRoom.bigBoard .draftTabs {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 24px;
+  }
+  .bigBoard .draftTabs .draftShortcut {
+    width: auto;
+    min-width: 260px;
   }
   .draftTabs .tabs {
     gap: 28px;
