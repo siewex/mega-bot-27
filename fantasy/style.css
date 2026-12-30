@@ -285,6 +285,758 @@ button.powerRow.ownRow {
     gap: 6px;
   }
 }
+/* Active season */
+.groupLabels {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+.matchPicker {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--card);
+  border: 1px solid var(--line);
+  font-size: 14px;
+}
+.matchPicker svg {
+  width: 16px;
+  height: 16px;
+}
+.matchPicker select {
+  position: absolute;
+  inset: 0;
+  height: 100%;
+  opacity: 0;
+  cursor: pointer;
+}
+.matchPicker:focus-within {
+  outline: 2px solid var(--teal);
+}
+.weekCard .liveTotal {
+  color: #c7d7e5;
+  font-size: 12px;
+  border-top: 1px solid #ffffff20;
+  margin-top: 8px;
+  padding-top: 9px;
+}
+.liveTotal b {
+  color: var(--teal);
+  white-space: nowrap;
+  font-size: 14px;
+}
+.weekCard .lineupAlert {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  background: #ffb94213;
+  color: #ffcf80;
+  text-align: left;
+  width: 100%;
+  border-radius: 8px;
+  gap: 5px;
+  font-weight: 600;
+  margin-top: 8px;
+  padding: 8px;
+  font-size: 12px;
+}
+.lineupAlert .cut {
+  flex: 1;
+}
+.lineupAlert svg {
+  width: 15px;
+  height: 15px;
+}
+.matchCard .scoreTeam b {
+  min-height: 2.32em;
+  display: flex;
+  align-items: center;
+}
+.matchCard .scoreTeam {
+  gap: 4px;
+}
+@media (min-width: 500px) {
+  .matchCard .scoreTeam b {
+    min-height: 1.16em;
+  }
+}
+@media (max-width: 415px) {
+  .standings td:not(:first-child),
+  .standings th:not(:first-child) {
+    padding-inline: 6px;
+  }
+  .standings td:first-child {
+    width: auto;
+  }
+}
+
+.matchSelect #history {
+  flex: 0 1 43%;
+}
+.matchSelect select {
+  font-size: 14px;
+  padding-right: 10px;
+}
+.matchCard .match {
+  align-items: flex-start;
+}
+.matchCard .match > .small {
+  align-self: center;
+}
+.scoreTeam {
+  display: flex;
+  flex-direction: column;
+  justify-content: start;
+  background: none;
+  width: 100%;
+  padding: 0 0 3px;
+  gap: 6px;
+  min-height: 76px;
+}
+.scoreTeam b,
+.gameName {
+  overflow-wrap: anywhere;
+  line-height: 1.16;
+  white-space: normal;
+}
+.scoreTeam b {
+  font-size: 14px;
+}
+.matchCard .clock {
+  font-size: 33px;
+}
+.matchCard .handle {
+  display: block;
+  max-width: 100%;
+  text-align: center;
+  margin-top: 3px;
+}
+.matchCard .projection {
+  padding: 3px 0 0;
+}
+.matchCard .projection button {
+  padding: 5px;
+  font-weight: 600;
+}
+.matchCard > .between small {
+  margin: 0;
+}
+.matchLabels {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 12px;
+  background: #172237;
+  color: #c1d0e7;
+  border-radius: 10px;
+  font-size: 12px;
+  font-weight: 600;
+}
+.matchLabels .plain {
+  padding: 9px 0;
+}
+.matchLabels span::before,
+.matchLabels button::before {
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  border-radius: 2px;
+  background: currentColor;
+  vertical-align: middle;
+}
+.matchLabels span::before {
+  margin-right: 7px;
+}
+.lineup .gameFP {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 7px;
+  margin-top: 3px;
+  font-size: 13px;
+  font-weight: 680;
+  align-items: center;
+  color: #c1d0e7;
+}
+.lineup button:last-child .gameFP {
+  justify-content: flex-end;
+}
+.lineup .gameFP b.light {
+  margin: 0;
+}
+.lineup small {
+  font-weight: 500;
+  line-height: 1.15;
+  font-size: 11px;
+}
+.lineup .grow {
+  min-width: 0;
+}
+.weekHelp {
+  color: var(--teal);
+  font-size: 13px;
+}
+.player .meta .tag {
+  flex-shrink: 0;
+}
+.leagueWeek {
+  margin: 12px 0;
+  padding-top: 12px;
+  border-top: 1px solid #ffffff20;
+}
+.leagueWeek .between span {
+  font-size: 12px;
+}
+.leagueWeek .weekMatch {
+  background: #07182863;
+  margin: 9px 0;
+  padding: 9px;
+  gap: 9px;
+  font-size: 14px;
+}
+.leagueWeek .weekMatch svg {
+  width: 17px;
+}
+.rankSummary.hero {
+  padding: 12px 14px;
+  gap: 7px;
+}
+.rankSummary small {
+  font-weight: 550;
+}
+.rankSummary > b {
+  font-size: 13px;
+}
+.rankSummary svg {
+  width: 16px;
+}
+.standings .myStanding {
+  background: #51e2cb0c;
+}
+.standings .myStanding td:first-child {
+  box-shadow: inset 3px 0 var(--teal);
+}
+.standings td,
+.standings th {
+  padding: 7px 5px;
+}
+.standings button {
+  display: flex;
+  width: 100%;
+  align-items: center;
+  justify-content: flex-start;
+  gap: 6px;
+}
+.standings td:first-child {
+  white-space: normal;
+}
+.standings td:first-child button b {
+  text-align: left;
+  overflow-wrap: anywhere;
+}
+.standings td button > span:first-child {
+  font-size: 12px;
+  min-width: 14px;
+  text-align: center;
+}
+.standings td:first-child {
+  width: 100%;
+}
+.standings .qualification td {
+  border-block: 1px solid #53f4d034;
+  background: #53f4d00a;
+  color: #70e1cc;
+  text-align: center;
+  font-size: 10px;
+  letter-spacing: 1px;
+  text-transform: uppercase;
+  font-weight: 700;
+  line-height: 1.25;
+}
+@media (max-width: 415px) {
+  .standings button {
+    padding: 5px 0;
+    gap: 4px;
+    font-size: 12px;
+  }
+  .standings td,
+  .standings th {
+    padding-inline: 4px;
+  }
+  .standings .myStanding td:first-child {
+    box-shadow: none;
+  }
+  .standings td {
+    font-size: 12px;
+  }
+  .scoreTeam b {
+    font-size: 13px;
+  }
+  .matchCard .match {
+    gap: 0;
+  }
+  .matchCard .match .clock {
+    font-size: 31px;
+  }
+  .lineup .gameName {
+    font-size: 12px;
+  }
+  .lineup .gameFP {
+    gap: 5px;
+    font-size: 12px;
+  }
+  .lineup button .face {
+    width: 32px;
+    height: 32px;
+  }
+  .lineup button {
+    gap: 5px;
+  }
+}
+@media (max-width: 360px) {
+  .standings th {
+    font-size: 10px;
+  }
+  .standings .teamBadge {
+    display: none;
+  }
+  .standings td,
+  .standings th {
+    padding-inline: 3px;
+  }
+  .standings td:first-child {
+    width: auto;
+  }
+  .leagueWeek .between span {
+    font-size: 11px;
+  }
+  .scoreTeam b {
+    font-size: 12px;
+  }
+}
+/* Weekly lineup */
+.seasonRoster {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+  align-items: start;
+}
+.seasonRoster aside {
+  gap: 9px;
+}
+.weekCard {
+  padding: 14px 16px;
+}
+.weekCard .teamPicker {
+  margin: 0;
+  gap: 4px;
+  max-width: 100%;
+}
+.weekCard .teamPicker b {
+  font-size: 18px;
+}
+.weekCard .teamPicker svg {
+  width: 17px;
+}
+.weekCard .handle {
+  display: block;
+  max-width: 100%;
+  margin-top: 3px;
+  font-size: 12px;
+}
+.weekState {
+  margin: 12px 0 11px;
+  border-top: 1px solid #ffffff1a;
+  padding-top: 10px;
+  font-size: 13px;
+}
+.weekState span {
+  font-size: 12px;
+}
+.weekFigures {
+  display: flex;
+  align-items: stretch;
+}
+.weekFigures > * {
+  display: grid;
+  align-content: space-between;
+  gap: 2px;
+  flex: 1;
+  min-width: 0;
+  text-align: center;
+  padding: 0 6px;
+}
+.weekFigures > * + * {
+  border-left: 1px solid #ffffff20;
+}
+.weekFigures > :first-child {
+  flex: 1.13;
+  text-align: left;
+  padding-left: 0;
+}
+.weekFigures > :last-child:not(:only-child) {
+  flex: 0.76;
+  text-align: right;
+  padding-right: 0;
+}
+.weekFigures .weeklyProjection {
+  background: transparent;
+  justify-content: start;
+  border-radius: 4px;
+}
+.weekFigures span {
+  font-size: 11px;
+  line-height: 15px;
+  color: #b1c2d6;
+  font-weight: 550;
+}
+.weeklyProjection span {
+  text-decoration: underline dotted #8ca2bd;
+  text-underline-offset: 2px;
+}
+.weekFigures strong {
+  font:
+    400 27px/1.26 Anton,
+    Roboto,
+    sans-serif;
+  letter-spacing: 0.3px;
+}
+.weekFigures em {
+  font:
+    600 16px Roboto,
+    sans-serif;
+  color: #b5c3d6;
+}
+.weekCard > .warn {
+  margin-top: 8px;
+  color: #ffce86;
+}
+.budgetTools {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+.budgetTools div {
+  flex: 1;
+}
+.budgetTools b,
+.budgetTools .slim {
+  font-size: 13px;
+  white-space: nowrap;
+}
+.budgetTools small {
+  font-size: 11px;
+}
+.budgetTools button {
+  padding: 10px 12px;
+}
+.rosterActions:empty {
+  display: none;
+}
+.rosterActions {
+  margin: 1px 0 0;
+}
+.seasonLists {
+  min-width: 0;
+}
+.seasonGroup {
+  --proj: 65px;
+  --real: 56px;
+  --button: 0px;
+  --colgap: 7px;
+  min-width: 0;
+}
+.seasonGroup.editable {
+  --button: 38px;
+}
+.seasonGroup.finalScores {
+  --proj: 0px;
+}
+.totalsGrid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) calc(
+      var(--proj) + var(--real) + var(--colgap)
+    );
+  gap: var(--colgap);
+  align-items: center;
+}
+.seasonGroup:not(.finalScores) .totalsGrid {
+  grid-template-columns: minmax(0, 1fr) var(--proj) var(--real);
+}
+.seasonGroup.editable .totalsGrid {
+  grid-template-columns: minmax(0, 1fr) var(--proj) var(--real) var(--button);
+}
+.groupLabels {
+  min-height: 32px;
+  text-align: right;
+  letter-spacing: 0.3px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #adbed7;
+  background: #152034;
+  border-radius: 9px;
+  padding: 0 0 0 9px;
+}
+.seasonGroup:not(.editable) .totalsGrid {
+  padding-right: 10px;
+}
+.groupLabels > b {
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  font-size: 11px;
+  text-align: left;
+  color: #e3eaf3;
+}
+.groupLabels > b span {
+  margin-left: 4px;
+  color: #96abc8;
+  font-weight: 500;
+  letter-spacing: 0;
+  text-transform: none;
+}
+.groupLabels button {
+  justify-content: flex-end;
+  color: var(--teal);
+  font-size: 11px;
+  letter-spacing: 0.2px;
+  padding: 0;
+  min-height: 32px;
+}
+.seasonGroup + .seasonGroup {
+  margin-top: 14px;
+}
+.seasonRow {
+  border-bottom: 1px solid #202c41;
+  min-height: 62px;
+  font-weight: 730;
+  font-size: 15px;
+  text-align: right;
+}
+.seasonRow .rowProfile {
+  background: transparent;
+  min-height: 60px;
+  padding: 5px 0;
+  gap: 7px;
+  width: 100%;
+  text-align: left;
+  justify-content: start;
+  border-radius: 5px;
+}
+.seasonRow .slotName {
+  display: grid;
+  justify-items: center;
+  align-items: center;
+  flex: none;
+  width: 36px;
+}
+.seasonRow .tag {
+  font-size: 10px;
+  line-height: 15px;
+  padding: 2px 4px;
+}
+.seasonRow .pname {
+  display: block;
+  font-size: 14px;
+  line-height: 1.16;
+  overflow-wrap: anywhere;
+}
+.seasonRow .meta {
+  gap: 5px;
+  flex-wrap: wrap;
+  margin-top: 3px;
+}
+.seasonRow .opp {
+  white-space: nowrap;
+  color: #c5d3e7;
+  font-weight: 500;
+}
+.seasonRow .face {
+  width: 38px;
+  height: 38px;
+}
+.seasonRow .face img.badge {
+  width: 17px;
+  height: 17px;
+  right: -2px;
+}
+.rowProjection {
+  color: var(--teal);
+}
+.seasonRow .muted {
+  color: #7b8fae;
+  font-weight: 550;
+}
+.seasonRow .moveBtn {
+  height: 42px;
+  width: 100%;
+  padding: 0;
+  background: #16253b;
+  color: #b8cdeb;
+  border-radius: 11px;
+}
+.seasonRow .moveBtn svg {
+  width: 18px;
+}
+.seasonRow.unavailable .moveBtn {
+  color: #ffcb6c;
+  background: #ffb75013;
+}
+.changeTip {
+  margin: 14px 4px;
+}
+#swapPreview p {
+  font-size: 13px;
+}
+.swapTarget {
+  width: 100%;
+  text-align: left;
+  border-bottom: 1px solid var(--line);
+  border-radius: 0;
+  background: transparent;
+  padding: 13px 0;
+  gap: 10px;
+}
+.swapTarget > .tag {
+  min-width: 37px;
+  text-align: center;
+}
+.swapTarget small {
+  font-weight: 500;
+}
+.swapTarget .delta {
+  text-align: right;
+  font-size: 13px;
+}
+@media (min-width: 500px) {
+  .seasonRow .pname {
+    font-size: 16px;
+  }
+  .seasonRow .rowProfile {
+    gap: 10px;
+  }
+  .seasonRow .face {
+    width: 44px;
+    height: 44px;
+  }
+  .seasonRow {
+    min-height: 68px;
+    font-size: 16px;
+  }
+  .seasonGroup {
+    --proj: 76px;
+    --real: 68px;
+    --colgap: 12px;
+  }
+  .seasonRow .meta,
+  .seasonRow .tag {
+    font-size: 12px;
+  }
+}
+@media (max-width: 415px) {
+  .seasonGroup {
+    --colgap: 5px;
+    --proj: 54px;
+    --real: 45px;
+  }
+  .seasonGroup.editable {
+    --button: 34px;
+  }
+  .seasonRow {
+    font-size: 14px;
+  }
+  .seasonRow .rowProfile {
+    gap: 5px;
+  }
+  .seasonRow .slotName {
+    width: 32px;
+  }
+  .seasonRow .meta {
+    font-size: 10px;
+    gap: 4px;
+  }
+  .seasonRow .face {
+    width: 33px;
+    height: 33px;
+  }
+  .seasonRow .tag {
+    font-size: 10px;
+    padding: 1px 3px;
+  }
+  .seasonRow .pname {
+    font-size: 13px;
+  }
+}
+@media (max-width: 360px) {
+  .seasonRow .face {
+    display: none;
+  }
+  .weekCard {
+    padding: 11px;
+  }
+  .weekCard .teamPicker b {
+    font-size: 16px;
+  }
+  .weekFigures strong {
+    font-size: 23px;
+  }
+  .weekFigures span {
+    font-size: 10px;
+  }
+  .budgetTools {
+    gap: 5px;
+  }
+  .budgetTools b,
+  .budgetTools .slim {
+    font-size: 12px;
+  }
+  .budgetTools button {
+    padding: 9px;
+  }
+  .groupLabels > b span {
+    display: none;
+  }
+  .seasonRoster .slim {
+    font-size: 12px;
+  }
+}
+@media (min-width: 880px) {
+  #app.showRoster,
+  #app.showRoster nav {
+    width: min(100%, 1080px);
+  }
+  .seasonRoster {
+    grid-template-columns: minmax(300px, 1fr) minmax(0, 2fr);
+    gap: 24px;
+  }
+  .seasonRoster aside {
+    position: sticky;
+    top: 15px;
+  }
+  .seasonRoster .budgetTools {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+  .budgetTools > div {
+    grid-column: span 2;
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+  }
+  .rosterActions {
+    background: var(--card);
+    border-radius: 15px;
+    padding: 14px;
+  }
+  .seasonRoster .budgetTools button {
+    padding-inline: 7px;
+  }
+}
+
 /* Paused draft controls */
 button.assignPick {
   background: #193b42;

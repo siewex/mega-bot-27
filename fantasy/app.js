@@ -114,7 +114,6 @@ let profileId = "",
   waiting = false,
   polling = 0,
   toastTimer,
-  chosen = "",
   teamView = -1,
   pairIndex = 0,
   history = -1,
@@ -233,13 +232,12 @@ function goto(p) {
   tablePane = "ranks";
   pane = "pool";
   pos = "all";
-  sort = "adr";
+  sort = p === "stats" && r?.stage === "season" ? "projection" : "adr";
   q = "";
-  prev = true;
+  prev = sort === "adr";
   criteria = {};
   depthPos = "all";
   limit = 35;
-  chosen = "";
   teamView = r?.me >= 0 ? r.me : 0;
   pairIndex = Math.max(0, r?.pairs?.findIndex((x) => x.includes(r.me)) ?? 0);
   history = -1;
@@ -287,7 +285,6 @@ async function load(action = "state", params = {}) {
     code = r?.code || "";
     if (action !== "state") {
       closeModal();
-      chosen = "";
       tg?.HapticFeedback?.impactOccurred("light");
     }
     if (
@@ -361,6 +358,15 @@ async function load(action = "state", params = {}) {
           ? "Ход возвращён. Нажмите «Продолжить»"
           : "Изменения сохранены. Драфт на паузе",
       );
+    if (action === "swap") say("Состав обновлён");
+    if (
+      sheet.open &&
+      $("#swapPreview") &&
+      (!openWeek() || +sheet.dataset.rev !== r.rev)
+    ) {
+      closeModal();
+      say("Состав изменился. Проверьте его перед заменой");
+    }
     if (action === "avatar")
       say(own()?.badge ? "Аватарка сохранена" : "Аватарка удалена");
     if (action === "cancelDraw") say("Жеребьёвка отменена");
@@ -433,6 +439,10 @@ function draw(force = false) {
     view =
       `<p class="warn small">${esc(data.error)} • показаны сохранённые данные</p>` +
       view;
+  $("#app").classList.toggle(
+    "showRoster",
+    page === "roster" && ["season", "done"].includes(r?.stage),
+  );
   $("#app").classList.toggle(
     "drafting",
     page === "draft" && r?.stage === "draft",
@@ -826,6 +836,17 @@ function managerForm(i) {
         : ""),
   );
 }
+function leagueWeek() {
+  const pair = r.pairs.find((x) => x.includes(r.me)),
+    other = pair?.find((x) => x !== r.me);
+  const event = r.advanceTo || r.advanceEvent;
+  return `<div class="leagueWeek">
+    <div class="between"><b>${labelWeek()}</b><span>${openWeek() ? "Составы открыты" : "Составы закрыты"}</span></div>
+    ${btn("page:game", (other != null ? badge(other, 30) : ic("game")) + `<div class="grow cut">${other != null ? "Матч против " + team(other) : own()?.bye ? "Вы в полуфинале" : "Матчи недели"}</div>${ic("next")}`, "weekMatch full")}
+    <div class="between"><span>${r.feed.done || 0} из ${r.feed.total || "—"} матчей Madden</span><span class="${event ? "warn" : "light"}">${event ? "Advance получен" : data.autoAdvance ? "Автопереход" : "Ручной переход"}</span></div>
+    ${event ? `<small>${esc(r.waitingFor || "Проверяем данные NeonSportz")}</small>` : ""}
+   </div>`;
+}
 function home() {
   const sync = `<div class="between"><div><small>NeonSportz · MEGA · Сезон ${data.season}</small><small>${data.syncing ? "Обновляем…" : new Date(stamp * 1000).toLocaleString("ru-RU")}</small></div>${data.admin ? btn("sync", ic("refresh"), "square", data.syncing, "Обновить") : ""}</div>`;
   if (!r)
@@ -835,7 +856,7 @@ function home() {
       .join("")}${sync}</div>`;
   const lobby = r.stage === "lobby";
   return `<div class="stack"><div class="hero"><div class="kicker">${phases[r.stage]} · ${r.members.length}/${r.n}</div><h1>${esc(r.name)}</h1>
- <p>Недели ${r.start}–${r.end} · 12 раундов · ${limitText(r.seconds)} на пик</p>
+ ${r.stage === "season" ? leagueWeek() : r.stage === "done" ? `<p>Чемпион · ${team(r.champion)}</p>` : `<p>Недели ${r.start}–${r.end} · 12 раундов · ${limitText(r.seconds)} на пик</p>`}
  ${data.admin ? btn("copy", "Код " + esc(code), "ghost slim") : ""}
  ${own() ? btn("notify", ic("bell") + (r.notify ? "Уведомления вкл." : "Уведомлять в ЛС"), "slim " + (r.notify ? "light" : "ghost")) : ""}</div>
  ${data.admin ? btn("page:commissioner", ic("tune") + '<span class="grow">Панель комиссионера</span>' + ic("next"), "adminEntry full") : ""}
@@ -843,7 +864,6 @@ function home() {
  ${lobby ? draftCard() : ""}
  ${own() && r.stage !== "done" ? btn("avatar", badge(r.me, 38) + '<span class="grow cut">' + team(r.me) + "<small>" + (own().badge ? "Изменить аватарку" : "Поставить аватарку") + "</small></span>" + ic("next"), "full avatarBtn") : ""}
  ${seasonStrip(r)}${rankings.length ? btn("openPower", ic("stats") + '<span class="grow cut">Power Rankings<small>Неделя ' + rankings.at(-1).week + " · " + (own() ? "Ваше место — " + rankings.at(-1).rows.find((x) => x.team === r.me).rank : "№1 · " + team(rankings.at(-1).rows[0].team)) + "</small></span>" + ic("next"), "full avatarBtn") : ""}${studioLinks()}
- ${advanceStatus()}
  ${lobby && r.me < 0 ? (r.joinClosed ? '<small class="warn">Регистрация закрыта</small>' : btn("joinform:" + code, "Занять место", "main")) : ""}
  ${data.admin ? controls() : ""}
  <div class="box stack"><div class="between"><h3>Участники</h3>${lobby && r.joinClosed ? '<small class="warn">Регистрация закрыта</small>' : ""}</div>${memberRows()}</div>
@@ -1507,39 +1527,45 @@ function value(p) {
     it: s[2],
   }[sort];
 }
-function playerRow(p, index = null, slotName = "") {
+function playerRow(p, index = null) {
   const queued = r?.queue?.includes(p.id),
-    drafting = page === "draft" && own(),
-    past = prev;
+    drafting = page === "draft" && own();
   const v = value(p),
     fp = ["adr", "points", "avg", "projection"].includes(sort);
-  let sub = past ? avg(p.pts, p.games) : avg(p.current, p.played);
-  const metric = slotName
-    ? num(r.feed.scores?.[p.id] ?? 0)
-    : fp
-      ? num(v)
-      : (v ?? "—");
-  const secondary =
-    sort === "projection"
-      ? defense(p)
-        ? "Защ. №" + defense(p).rank
-        : teamOpp(p) || "—"
-      : slotName
-        ? r.feed.opponents?.[p.team] ||
-          (r.feed.total && r.feed.opponents ? "BYE" : "нед. " + r.week)
-        : sort === "adr" || sort === "points"
-          ? sub === "—"
-            ? "нет игр"
-            : sub + " ср."
-          : sort === "ovr"
-            ? "OVR"
-            : "ADR " + (p.adr ?? "—");
-  let selected = chosen === p.id;
+  const sub = prev ? avg(p.pts, p.games) : avg(p.current, p.played);
+  const metric = fp ? num(v) : (v ?? "—");
+  const projected = sort === "projection",
+    listing = page === "stats" && r?.stage === "season";
+  const secondary = projected
+    ? defense(p)
+      ? "Защ. №" + defense(p).rank
+      : teamOpp(p) || "—"
+    : sort === "adr" || sort === "points"
+      ? sub === "—"
+        ? "нет игр"
+        : sub + " ср."
+      : sort === "ovr"
+        ? "OVR"
+        : "ADR " + (p.adr ?? "—");
   const blocked = drafting && draftFit(own().roster, p).error;
-  return `<div class="player" ${selected ? 'style="background:#1b3c40"' : ""}><span class="rank">${slotName ? tag(slotName) : (index ?? p.adr ?? "–")}</span>
- ${btn("profile:" + p.id, face(p) + `<div class="grow"><div class="pname cut">${esc(p.name)}</div><div class="meta">${roleTag(p)} ${esc(p.team)} ${availability(p) || (blocked ? '<span class="warn">Лимит</span>' : p.pro === 0 ? " · NEW" : "")}</div></div>`, "grow")}
- <div class="points">${metric}<small>${esc(secondary)}</small></div>
- ${drafting ? btn("queue:" + p.id, ic("star"), "star " + (queued ? "chosen" : ""), false, queued ? "Убрать из очереди" : "В очередь") : slotName && r.me === teamView && canPlay() && openWeek() ? btn("swap:" + p.id, ic(selected ? "check" : "trade"), "star", false, "Заменить") : btn("profile:" + p.id, ic("next"), "star", false, "Профиль")}</div>`;
+  const i = listing ? owner(p.id) : -1;
+  const status =
+    availability(p) ||
+    (blocked
+      ? '<span class="warn">Лимит</span>'
+      : listing && estimates(p)[3] === "bye"
+        ? '<span class="warn">BYE</span>'
+        : listing && pane !== "free"
+          ? `<span class="cut ${i < 0 ? "light" : ""}">${i < 0 ? "Свободен" : i === r.me ? "У меня" : team(i)}</span>`
+          : listing && projected
+            ? esc(teamOpp(p))
+            : p.pro === 0
+              ? " · NEW"
+              : "");
+  return `<div class="player"><span class="rank">${index ?? p.adr ?? "–"}</span>
+ ${btn("profile:" + p.id, face(p) + `<div class="grow"><div class="pname cut">${esc(p.name)}</div><div class="meta">${roleTag(p)} ${esc(p.team)} ${status}</div></div>`, "grow")}
+ <div class="points ${projected ? "light" : ""}">${metric}<small>${esc(secondary)}</small></div>
+ ${drafting ? btn("queue:" + p.id, ic("star"), "star " + (queued ? "chosen" : ""), false, queued ? "Убрать из очереди" : "В очередь") : btn("profile:" + p.id, ic("next"), "star", false, "Профиль")}</div>`;
 }
 const headerLabels = {
   projection: "Прогноз",
@@ -1819,14 +1845,22 @@ function picker() {
  ${btn("filters", ic("tune") + "Фильтры" + (count ? " · " + count : ""), "filterButton" + (count ? " primary" : ""))}</div>
  ${slotTabs("pos", pos, true)}
  <div class="actions ordering">${sel("sort", Object.entries(sortLabels), sort)}
- ${sel(
-   "period",
-   [
-     [0, "Сезон " + data.season],
-     [1, "Сезон " + (data.season - 1)],
-   ],
-   prev ? 1 : 0,
- )}</div></div>
+ ${
+   sort === "projection"
+     ? btn(
+         "forecastHelp",
+         "Неделя " + (scout?.week ?? "—") + " · FP",
+         "ghost weekHelp",
+       )
+     : sel(
+         "period",
+         [
+           [0, "Сезон " + data.season],
+           [1, "Сезон " + (data.season - 1)],
+         ],
+         prev ? 1 : 0,
+       )
+ }</div></div>
  ${count ? filterBadges() : ""}
  <div id="list">${rows()}</div>`;
 }
@@ -1848,7 +1882,7 @@ function rows() {
  ${list.length > limit ? btn("more", "Показать ещё", "full") : ""}`;
 }
 function stats() {
-  return `<div class="between"><h2>Игроки</h2>${btn("compare", "Сравнить · " + compareIds.length, "slim light")}${btn("rules", "ADR", "plain small")}</div>
+  return `<div class="between"><h2>Игроки</h2>${btn("compare", compareIds.length ? "Сравнить · " + compareIds.length : "Сравнить", "slim light")}${btn("rules", "ADR", "plain small")}</div>
  ${tabs("pane", [["pool", "Все"], ["free", "Свободные"], ["watch", "Избранное"], ["depth", "Деп-чарт"], ...(r?.stage === "season" ? [["market", "Обмены"]] : [])], pane)}
  ${pane === "depth" ? depthView() : pane === "market" ? marketList() : pane === "watch" && !watchIds().length ? empty("Нажмите «Следить» в профиле игрока. Список сохранится во всех лигах.") : picker()}`;
 }
@@ -1928,75 +1962,285 @@ function depthProfile(p) {
  <div class="small">${depthRole(p) ? `${roleTag(p)} ${esc(p.name)} · №${p.depth} среди ${p.pos} в ${esc(p.team)}` : "Место в клубе пока не оценено"}</div>
  ${depthBlock(p.team, p.pos, p.id)}<p class="small">${depthHint}</p></div>`;
 }
+// Match the scoring rules in analytics.outlook: a final without a stat line is
+// a real zero. Until then, a missing score is distinct from a recorded zero.
+function weekLine(p) {
+  const [projection, , , status] = estimates(p);
+  const opponent = r.feed.opponents?.[p.team] || teamOpp(p);
+  const final = r.stage === "done";
+  const scores = (final ? r.results.at(-1)?.scores : r.feed.scores) || {};
+  const recorded =
+    scores[p.id] != null ||
+    r.feed.finished?.includes(p.team) ||
+    (opponent && r.feed.total && r.feed.done === r.feed.total);
+  const bye = status === "bye" || (hasSchedule() && !opponent && !p.inactive);
+  const unavailable =
+    !recorded && (p.inactive || out(p) || status === "out" || bye);
+  const matchup = unavailable
+    ? availability(p) ||
+      '<span class="warn">' + (bye ? "BYE" : "Вне игры") + "</span>"
+    : esc(opponent || "—");
+  return {
+    projection: final ? null : projection,
+    actual: recorded ? (scores[p.id] ?? 0) : null,
+    unavailable,
+    matchup,
+  };
+}
+function weekSummary(i) {
+  const ids = r.members[i].roster.slice(0, startingSlots.length);
+  const lines = ids.map((id) => weekLine(by[id]));
+  const played = lines.filter((x) => x.actual != null).length;
+  const missing = lines.filter(
+    (x) => x.actual == null && x.projection == null,
+  ).length;
+  const outlook = r.outlook?.[i];
+  const known = lines.length - missing;
+  const estimates = lines.filter((x) => x.projection != null);
+  const inactive = ids.filter((id, j) => lines[j].unavailable);
+  return {
+    played,
+    missing,
+    inactive,
+    raw: estimates.length
+      ? estimates.reduce((n, x) => n + x.projection, 0)
+      : null,
+    unestimated: lines.length - estimates.length,
+    actual: played || r.stage === "done" ? r.points[i] : null,
+    projected:
+      known && r.stage === "season"
+        ? (outlook?.points ??
+          lines.reduce((v, x) => v + (x.actual ?? x.projection ?? 0), 0))
+        : null,
+  };
+}
+function seasonRow(p, index, editable) {
+  const { actual, projection, matchup, unavailable } = weekLine(p);
+  const done = r.stage === "done";
+  const assigned = slot(index);
+  const profile = `<span class="slotName">${tag(assigned)}</span>${face(p)}
+    <span class="grow"><span class="pname">${esc(p.name)}</span><span class="meta">${roleTag(p)} ${esc(p.team)} <span class="opp">${matchup}</span></span></span>`;
+  return `<div class="seasonRow totalsGrid${unavailable && index < 7 ? " unavailable" : ""}" data-player="${esc(p.id)}">
+    ${btn("profile:" + p.id, profile, "rowProfile")}
+    ${done ? "" : `<b class="rowProjection ${projection == null || unavailable ? "muted" : ""}">${num(projection)}</b>`}
+    <b class="rowActual ${actual == null ? "muted" : actual < 0 ? "danger" : ""}">${num(actual)}</b>
+    ${editable ? btn("swap:" + p.id, ic("trade"), "moveBtn", false, "Заменить · " + p.name) : ""}</div>`;
+}
+function seasonGroup(ids, offset, editable) {
+  const start = offset === 0;
+  const live = r.stage === "season";
+  return `<section class="seasonGroup${editable ? " editable" : ""}${live ? "" : " finalScores"}">
+    <div class="groupLabels totalsGrid"><b>${start ? "Старт" : "Запас"} <span>${ids.length}${start ? "" : " · вне зачёта"}</span></b>
+    ${live ? btn("forecastHelp", "Прогноз", "plain", false, "Как считаем прогноз FP") : ""}<span>Факт</span>${editable ? "<span></span>" : ""}</div>
+    ${ids.map((id, i) => seasonRow(by[id], i + offset, editable)).join("")}</section>`;
+}
+function rosterOverview(t, editable) {
+  const ownTeam = r.me === teamView;
+  const live = r.stage === "season";
+  const { played, projected, actual, inactive, raw, unestimated, missing } =
+    weekSummary(teamView);
+  const liveTotal =
+    live &&
+    played > 0 &&
+    played < 7 &&
+    !missing &&
+    r.feed.done !== r.feed.total;
+  const alert = inactive
+    .map((id) => {
+      const p = by[id],
+        label = `<span class="cut">${esc(p.name)} · ${weekLine(p).matchup}</span>`;
+      return editable
+        ? btn(
+            "swap:" + id,
+            label + "Заменить" + ic("next"),
+            "lineupAlert",
+            false,
+            "Заменить " + p.name,
+          )
+        : `<div class="lineupAlert">${label}</div>`;
+    })
+    .join("");
+  const playing = r.pairs.some((pair) => pair.includes(teamView));
+  const status = t.bye
+    ? "Сразу в полуфинале"
+    : !live
+      ? "Сезон завершён"
+      : !playing
+        ? "Вне плей-офф"
+        : openWeek()
+          ? "Состав открыт"
+          : "Состав закрыт";
+  return `<div class="hero weekCard">
+    <div class="row rosterHead">${badge(teamView, 42)}
+      <div class="grow"><label class="teamPicker"><b class="cut">${team(teamView)}</b>${ic("down")}
+      ${sel(
+        "team",
+        r.members.map((m, i) => [i, m.name + (i === r.me ? " · Вы" : "")]),
+        teamView,
+      )}</label>${contact(teamView, true)}</div>
+      ${ownTeam && live ? btn("avatar", "Аватарка", "slim ghost") : !ownTeam && own() ? btn("view:" + r.me, "Мой состав", "slim ghost") : ""}</div>
+    <div class="between weekState"><b>${labelWeek()}</b><span class="${editable ? "light" : ""}">${status}</span></div>
+    <div class="weekFigures">
+      ${live ? btn("forecastHelp", `<span>Прогноз · FP</span><strong class="light">${num(raw)}</strong>`, "weeklyProjection", false, "Прогноз старта " + num(raw) + " FP. Как считаем") : ""}
+      <div><span>Факт · FP</span><strong class="weeklyActual">${num(actual)}</strong></div>
+      ${live ? `<div><span>Сыграли</span><strong>${played}<em> / 7</em></strong></div>` : ""}</div>
+    ${liveTotal ? `<div class="between liveTotal"><span>Ожидаемый итог с учётом сыгранных матчей</span><b>${num(projected)} FP</b></div>` : ""}
+    ${live && unestimated ? `<small class="warn">${raw == null ? "Пока нет прогноза по старту." : "Неполный прогноз. Без оценки в старте — " + unestimated + "."}</small>` : ""}
+    ${live ? alert : ""}
+    </div>`;
+}
 function roster() {
   const t = r.members[teamView];
   if (!t) return empty("Команды пока нет");
   if (r.stage === "draft") return draftRoster(t);
-  const extras = canPlay() && r.me === teamView && openWeek();
-  let lines = t.roster
-    .map(
-      (p, i) =>
-        `${i === 7 ? '<div class="subhead">Запас</div>' : ""}${playerRow(by[p], null, slot(i))}`,
-    )
-    .join("");
-  return `<div class="stack">${sel(
+  const picker = sel(
     "team",
     r.members.map((m, i) => [i, m.name]),
     teamView,
-  )}
- <div class="row rosterHead">${badge(teamView, 54)}<div class="grow cut">${contact(teamView)}</div>${r.me === teamView && r.stage !== "done" ? btn("avatar", "Аватарка", "slim ghost") : ""}</div>
- <div class="between"><h2>${t.bye ? "Сразу в полуфинале" : labelWeek()}</h2><b class="light">${num(r.points[teamView])} FP</b></div>
- ${
-   extras
-     ? `<div class="box stack">${budgetPanel()}
- <small>${chosen ? "Теперь выберите второго игрока для перестановки" : "Сменить игрока — нажмите ⇄ в двух строках"}</small></div>`
-     : ""
- }
- ${canPlay() && openWeek() ? tradeCards() + (r.trading === false ? '<small class="warn">Обмены закрыты</small>' : btn("market", "Витрина обменов", "full ghost")) : ""}
- <div>${lines || empty("Состав появится после первых пиков")}</div></div>`;
+  );
+  if (r.stage === "lobby")
+    return `<div class="stack">${picker}<div class="row rosterHead">${badge(teamView, 44)}<div class="grow">${contact(teamView)}</div>${teamView === r.me ? btn("avatar", "Аватарка", "slim ghost") : ""}</div>${empty("Состав появится после первых пиков")}</div>`;
+  const editable = canPlay() && teamView === r.me && openWeek();
+  const market = canPlay() && openWeek();
+  return `<div class="seasonRoster">
+   <aside class="stack">${rosterOverview(t, editable)}
+   ${market ? `<div class="rosterActions stack">${editable ? budgetPanel() : btn("free", "Свободные", "slim primary")}${tradeCards()}</div>` : ""}</aside>
+   <div class="seasonLists">
+   ${seasonGroup(t.roster.slice(0, 7), 0, editable)}
+   ${seasonGroup(t.roster.slice(7), 7, editable)}
+   ${editable ? '<small class="changeTip">Нажмите ⇄ рядом с игроком, чтобы посмотреть варианты замены.</small>' : ""}
+   </div></div>`;
+}
+function swapSheet(id) {
+  if (!openWeek() || !canPlay() || teamView !== r.me) return;
+  const ids = own().roster,
+    i = ids.indexOf(id);
+  if (i < 0) return;
+  const p = by[id],
+    current = weekLine(p);
+  const fits = (p, k) => k >= 7 || fitsPosition(p, slot(k));
+  const choices = ids
+    .flatMap((other, j) => {
+      const target = by[other];
+      if (i === j || !fits(p, j) || !fits(target, i)) return [];
+      const line = weekLine(target);
+      const change = i < 7 !== j < 7;
+      const delta =
+        change && current.projection != null && line.projection != null
+          ? (i < 7 ? 1 : -1) * (line.projection - current.projection)
+          : null;
+      return [{ target, line, j, change, delta }];
+    })
+    .sort(
+      (a, b) =>
+        Number(b.change) - Number(a.change) ||
+        (b.delta ?? -Infinity) - (a.delta ?? -Infinity),
+    );
+  const rows = choices
+    .map(({ target, line, j, change, delta }) => {
+      const plus = delta > 0 ? "+" : "";
+      const note = change
+        ? delta == null
+          ? "Нет прогноза"
+          : plus + num(delta) + " FP"
+        : "Без изменения";
+      return btn(
+        "moveTo:" + id + ":" + target.id,
+        `${tag(slot(j))}<span class="grow"><b>${esc(target.name)}</b><small>${esc(target.team)} · ${line.matchup} · ${num(line.projection)} FP</small></span><span class="delta ${delta > 0 ? "light" : delta < 0 ? "danger" : ""}">${note}<small>${change ? (i < 7 ? "В старт" : "В запас") : "Поменять"}</small></span>`,
+        "swapTarget",
+      );
+    })
+    .join("");
+  popup(
+    "Замена",
+    `<div id="swapPreview" class="stack">
+    <div class="hero row">${face(p)}<div class="grow"><b>${esc(p.name)}</b><small>${slot(i)} · ${esc(p.team)} · ${current.matchup}</small></div><b class="light">${num(current.projection)} FP</b></div>
+    ${choices.length ? "<p>Справа показано изменение прогноза старта. Нажмите на игрока, чтобы поменять их местами.</p>" : "<p>В составе нет подходящей замены на эту позицию.</p>"}
+    <div>${rows}</div>
+    ${btn("close", "Отмена", "ghost")}</div>`,
+  );
 }
 function game() {
-  let result = history < 0 ? r : r.results[history],
-    pair = result.pairs[pairIndex] || result.pairs[0];
+  const live = history < 0 && r.stage === "season";
+  const result =
+    history >= 0
+      ? r.results[history]
+      : r.stage === "done"
+        ? r.results.at(-1)
+        : r;
+  const pair = result.pairs[pairIndex] || result.pairs[0];
   if (!pair) return empty("Ждём начала сезона");
-  let [a, b] = pair,
-    points = result.points,
-    lineups = result.lineups || r.members.map((t) => t.roster.slice(0, 7)),
-    sc = result.scores || r.feed.scores || {};
+  const [a, b] = pair,
+    lineups = result.lineups || r.members.map((t) => t.roster.slice(0, 7));
+  const finished = !live || (r.feed.total > 0 && r.feed.done === r.feed.total);
+  const summary = live ? { [a]: weekSummary(a), [b]: weekSummary(b) } : {};
+  const ahead =
+    live &&
+    !finished &&
+    !r.feed.done &&
+    !summary[a].played &&
+    !summary[b].played;
+  const shown = (i) =>
+    ahead ? summary[i].projected : live ? summary[i].actual : result.points[i];
+  const title = ahead
+    ? "Прогноз · FP"
+    : finished
+      ? "Итог · FP"
+      : "Набрано · FP";
+  function clubScore(i, other) {
+    const n = shown(i),
+      lead = n != null && (ahead || n > (shown(other) ?? 0));
+    return `<div>${btn("view:" + i, badge(i, 42) + `<b>${team(i)}</b>`, "scoreTeam", false, "Текущий состав · " + r.members[i].name)}
+    <div class="clock ${lead ? "light" : ""}">${num(n)}</div>${contact(i, true)}</div>`;
+  }
   function side(i, j) {
     const p = by[lineups[i][j]];
+    const { actual, projection, matchup } = live
+      ? weekLine(p)
+      : { actual: result.scores?.[p.id] ?? 0 };
+    const label = live ? `<small>${esc(p.team)} · ${matchup}</small>` : "";
+    const score = live
+      ? `<span class="gameFP"><b class="light">${num(projection)}</b><span>${num(actual)}</span></span>`
+      : `<b class="light">${num(actual)}</b>`;
     return btn(
       "profile:" + p.id,
       face(p) +
-        `<div class="grow"><div class="cut">${esc(p.name)}</div><b class="light">${num(sc[p.id] || 0)}</b>${history < 0 && r.stage !== "done" ? "<small>Прогн. " + num(estimates(p)[0]) + "</small>" : ""}</div>`,
+        `<div class="grow"><div class="gameName">${esc(p.name)}</div>${label}${score}</div>`,
+      "",
+      false,
+      p.name +
+        " · " +
+        (live ? "прогноз " + num(projection) + " · " : "") +
+        "факт " +
+        num(actual),
     );
   }
   return `<div class="stack">${r.stage === "done" ? `<div class="hero"><span class="kicker">Чемпион MEGA Fantasy</span><h1>${team(r.champion)}</h1></div>` : ""}
- ${history < 0 && own()?.bye ? '<div class="box light">Вы пропускаете этот раунд. Ваша команда уже в полуфинале.</div>' : ""}
- <div class="actions">${sel("history", [...(r.stage !== "done" ? [[-1, labelWeek()]] : []), ...r.results.map((x, i) => [i, "Неделя " + x.week])], history < 0 && r.stage === "done" ? r.results.length - 1 : history)}
- ${
-   result.pairs.length < 2
-     ? ""
-     : sel(
-         "pair",
-         result.pairs.map(([i, j], k) => [
-           k,
-           r.members[i].name + " vs " + r.members[j].name,
-         ]),
-         pairIndex,
-       )
- }</div>
- <div class="hero stack"><div class="kicker center">${history >= 0 || r.stage === "done" ? "Итог" : r.locked ? "Составы закрыты" : "Составы открыты"}</div>
- <div class="match"><div>${badge(a, 46)}<b class="cut" style="display:block">${team(a)}</b><div class="clock ${points[a] > points[b] ? "light" : ""}">${num(points[a])}</div></div><b class="small">VS</b><div>${badge(b, 46)}<b class="cut" style="display:block">${team(b)}</b><div class="clock ${points[b] > points[a] ? "light" : ""}">${num(points[b])}</div></div></div>
- ${contact(a, true) || contact(b, true) ? `<div class="between gameContacts"><div>${contact(a, true)}</div><div>${contact(b, true)}</div></div>` : ""}
- ${forecastMatch(a, b)}
- ${history < 0 && r.stage !== "done" ? `<div class="center small">NeonSportz · ${r.feed.done || 0} из ${r.feed.total || "—"} матчей · ${r.feed.stamp ? new Date(r.feed.stamp * 1000).toLocaleTimeString("ru-RU") : ""}</div>` : ""}</div>
- <div>${Array.from({ length: 7 }, (_, i) => `<div class="lineup">${side(a, i)}<div class="center">${tag(slot(i))}</div>${side(b, i)}</div>`).join("")}</div>
- ${r.results.length ? btn("weekly:" + (history < 0 ? r.results.length - 1 : history), "Отчёт · неделя " + r.results[history < 0 ? r.results.length - 1 : history].week, "full light") : ""}
- ${btn("page:roster", "Перейти к составу", "full")}</div>`;
+   ${live && own()?.bye ? '<div class="box light">Вы пропускаете этот раунд. Ваша команда уже в полуфинале.</div>' : ""}
+   <div class="actions matchSelect">${sel("history", [...(r.stage !== "done" ? [[-1, labelWeek()]] : []), ...r.results.map((x, i) => [i, "Неделя " + x.week]).reverse()], history < 0 && r.stage === "done" ? r.results.length - 1 : history)}
+   ${
+     result.pairs.length < 2
+       ? ""
+       : `<label class="matchPicker">${pair.includes(r.me) ? "Мой матч" : "Матч " + (pairIndex + 1) + " из " + result.pairs.length}${ic("down")}${sel(
+           "pair",
+           result.pairs.map(([i, j], k) => [
+             k,
+             r.members[i].name + " vs " + r.members[j].name,
+           ]),
+           pairIndex,
+         )}</label>`
+   }</div>
+   <div class="hero stack matchCard"><div class="between"><b class="kicker">${title}</b><small>${live ? (openWeek() ? "Составы открыты" : "Составы закрыты") : "Неделя " + result.week}</small></div>
+    <div class="match">${clubScore(a, b)}<b class="small">VS</b>${clubScore(b, a)}</div>
+    ${forecastMatch(a, b, ahead, summary)}
+    ${live ? `<div class="center small">NeonSportz · ${r.feed.done || 0} из ${r.feed.total || "—"} матчей · ${r.feed.stamp ? new Date(r.feed.stamp * 1000).toLocaleTimeString("ru-RU", { hour: "2-digit", minute: "2-digit" }) : "—"}</div>` : ""}</div>
+    <div>${live ? `<div class="matchLabels">${btn("forecastHelp", "Прогноз", "plain light")}<span>Факт</span></div>` : ""}
+    ${Array.from({ length: 7 }, (_, i) => `<div class="lineup">${side(a, i)}<div class="center">${tag(slot(i))}</div>${side(b, i)}</div>`).join("")}</div>
+    ${r.results.length ? btn("weekly:" + (history < 0 ? r.results.length - 1 : history), "Отчёт · неделя " + r.results[history < 0 ? r.results.length - 1 : history].week, "full light") : ""}
+    ${btn("page:roster", "Перейти к составу", "full")}</div>`;
 }
 function table() {
-  const header = `<div class="between"><h2>Лига</h2>${btn("archive", "История и рекорды", "slim light")}</div>${tabs(
+  const header = `<div class="between"><h2>Турнирная таблица</h2>${btn("archive", "История", "slim light", false, "История и рекорды")}</div>${tabs(
     "tabLeague",
     [
       ["ranks", "Таблица"],
@@ -2028,8 +2272,24 @@ function table() {
                 .join("")}</div>`
             : empty("Итоги появятся после первой недели"))
     );
-  return `${header}<div class="stack"><div class="scroll"><table><tr><th>Команда</th><th>В–П–Н</th><th>Очки</th><th>Против</th></tr>
- ${r.table.map((row, i) => `<tr class="${row.team === r.me ? "light" : ""}"><td>${btn("view:" + row.team, i + 1 + ". " + badge(row.team, 24) + team(row.team), "plain")}</td><td>${row.w}–${row.l}–${row.d}</td><td>${num(row.pf)}</td><td>${num(row.pa)}</td></tr>`).join("")}</table></div>
+  const po = spots(r),
+    place = r.table.findIndex((t) => t.team === r.me) + 1;
+  const started = !!r.results.length,
+    final = r.week >= firstPO(r);
+  const info =
+    !place || !started
+      ? `Плей-офф с ${firstPO(r)}-й недели`
+      : final
+        ? place <= po
+          ? "Вышли в плей-офф"
+          : "Не вышли в плей-офф"
+        : place <= po
+          ? "В зоне плей-офф"
+          : "Вне зоны плей-офф";
+  return `${header}<div class="stack">
+   ${btn("tabLeague:po", `<div class="grow cut">${place && started ? "Ваше место · " + place + " из " + r.n : "Мест в плей-офф · " + po}<small class="${started && place > po ? "warn" : "light"}">${info}</small></div><b>Сетка</b>${ic("next")}`, "hero full rankSummary")}
+   <div class="scroll"><table class="standings"><tr><th>Команда</th><th>В–П–Н</th><th>Очки</th><th>Против</th></tr>
+ ${r.table.map((row, i) => `${i === po && started ? `<tr class="qualification"><td colspan="4">Граница плей-офф · топ-${po}</td></tr>` : ""}<tr class="${row.team === r.me ? "myStanding light" : ""}"><td>${btn("view:" + row.team, `<span>${i + 1}</span>${badge(row.team, 23)}<b>${team(row.team)}</b>`, "plain")}</td><td>${row.w}–${row.l}–${row.d}</td><td>${num(row.pf)}</td><td>${num(row.pa)}</td></tr>`).join("")}</table></div>
  <p class="small">Регулярка до ${firstPO(r) - 1}-й недели. Плей-офф с ${firstPO(r)}-й. Финал — неделя ${r.end}.</p>
  ${r.picks.length ? "<details><summary>Драфтборд</summary>" + board() + "</details>" : ""}<h3>Сделки</h3>${r.log.map((x) => `<div class="box">${esc(x)}</div>`).join("") || empty("Пока нет сделок")}</div>`;
 }
@@ -2480,14 +2740,22 @@ document.addEventListener("change", (e) => {
       break;
     case "team":
       teamView = +x;
-      chosen = "";
       break;
     case "pair":
       pairIndex = +x;
       break;
     case "history":
-      history = +x;
-      pairIndex = 0;
+      {
+        const previous = history < 0 ? r : r.results[history];
+        const pair = previous.pairs[pairIndex] || [];
+        const follow = pair.includes(r.me) ? r.me : pair[0];
+        history = +x;
+        const viewed = history < 0 ? r : r.results[history];
+        pairIndex = Math.max(
+          0,
+          viewed.pairs.findIndex((p) => p.includes(follow)),
+        );
+      }
       break;
     case "sort":
       sort = x;
@@ -3002,13 +3270,9 @@ document.addEventListener("click", async (e) => {
     case "pick":
       return load("pick", { id: v, at: currentPick() });
     case "swap":
-      if (chosen && chosen !== v) {
-        let a = chosen;
-        chosen = "";
-        return load("swap", { a, b: v });
-      }
-      chosen = chosen ? "" : v;
-      break;
+      return swapSheet(v);
+    case "moveTo":
+      return load("swap", { a: v, b: w });
     case "mockSetup":
       mockSetup();
       return;
@@ -3304,7 +3568,7 @@ function compareSearch() {
         .join("") || empty("Никого не нашли")
     : "";
 }
-function forecastMatch(a, b) {
+function forecastMatch(a, b, ahead, summary) {
   if (
     history >= 0 ||
     r.stage !== "season" ||
@@ -3315,13 +3579,14 @@ function forecastMatch(a, b) {
   const left = r.outlook[a],
     right = r.outlook[b],
     chance = left.chance;
-  return `<div class="projection"><div class="between"><b>${num(left.points)}</b>${btn("forecastHelp", "Прогноз FP", "plain small")}<b>${num(right.points)}</b></div>
- ${chance != null ? `<div class="odds"><i style="width:${chance}%"></i></div><div class="between small"><b class="light">${chance}%</b>Шанс победы · оценка<b class="blue">${right.chance}%</b></div>` : left.missing + right.missing ? "<small>Частичная сумма. Нет данных по части старта.</small>" : ""}</div>`;
+  return `<div class="projection">
+   ${ahead ? "" : `<div class="between"><b class="light">${num(summary[a].projected)}</b>${btn("forecastHelp", "Ожидаемый итог · FP", "plain small")}<b class="light">${num(summary[b].projected)}</b></div>`}
+   ${chance != null ? `<div class="odds"><i style="width:${chance}%"></i></div><div class="between small"><b class="light">${chance}%</b>${btn("forecastHelp", "Шанс победы", "plain small")}<b class="blue">${right.chance}%</b></div>` : left.missing + right.missing ? "<small>Прогноз неполный. Для части игроков нет данных.</small>" : ""}</div>`;
 }
 function forecastHelp() {
   popup(
     "Прогноз на неделю",
-    `<p>Учитываем очки текущего и прошлого сезонов, до трёх последних игр, изменение нагрузки и результаты соперника. Защита №1 пропускает меньше всех FP против данной позиции. До первых матчей прогноз опирается на прошлый сезон и роль.</p>
+    `<p>Прогноз — сумма оценок семи игроков старта. В ожидаемом итоге для сыгравших берём фактические очки, для остальных — прогноз. Прочерк в графе «Факт» означает, что результата пока нет.</p><p>Учитываем очки текущего и прошлого сезонов, до трёх последних игр, изменение нагрузки и результаты соперника. Защита №1 пропускает меньше всех FP против данной позиции. До первых матчей прогноз опирается на прошлый сезон и роль.</p>
  <p>Доступно недель статистики до этого тура — ${scout?.samples ?? 0}. Шанс победы — приблизительная оценка по разнице прогнозов и разбросу очков. Сыгранные матчи входят в расчёт по факту.</p><p>Если данных мало, погрешность выше. Прочерк означает, что данных нет. На зачёт и старт прогноз не влияет.</p>`,
   );
 }
@@ -3452,7 +3717,9 @@ function tradeCards() {
     .join("");
 }
 function budgetPanel() {
-  return `<div class="between"><div><b class="light">FAAB · $${own().budget ?? 100}</b><small>Приоритет №${r.priority.indexOf(r.me) + 1}</small></div>${btn("free", "Свободные", "primary slim")}</div>
+  return `<div class="budgetTools">
+    <div><b>FAAB · $${own().budget ?? 100}</b><small>Приоритет №${r.priority.indexOf(r.me) + 1}</small></div>
+    ${btn("free", "Свободные", "primary slim")}${r.trading === false ? '<small class="warn">Обмены закрыты</small>' : btn("market", "Обмены", "slim ghost")}</div>
  ${(r.bids || []).map(([id, old, bid]) => `<div class="row"><div class="grow">+ ${namesOf(id)}<small>${old ? "− " + namesOf(old) : "Свободное место"}</small></div>${btn("deal:" + id, "$" + bid, "slim light")}${btn("cancelBid:" + id, ic("close"), "plain", false, "Отменить")}</div>`).join("")}
  ${own().roster.length < 12 ? '<small class="warn">Есть место. Подайте заявку без отчисления.</small>' : ""}`;
 }
