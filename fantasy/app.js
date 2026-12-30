@@ -359,6 +359,13 @@ async function load(action = "state", params = {}) {
           : "Изменения сохранены. Драфт на паузе",
       );
     if (action === "swap") say("Состав обновлён");
+    if (action === "waivers") await openWaivers("results");
+    else if (
+      sheet.open &&
+      ($("#waiverBox")?.report || $("#waiverConfirm")) &&
+      +sheet.dataset.rev < r?.rev
+    )
+      changedWaivers();
     if (
       sheet.open &&
       $("#swapPreview") &&
@@ -604,6 +611,7 @@ function commissioner() {
   if (finished)
     return (
       title +
+      waiverEntry() +
       empty("Сезон завершён. Таблица и журнал доступны для просмотра.") +
       "</div>"
     );
@@ -707,8 +715,8 @@ function commissioner() {
    </div>`
     : "";
   const weekActions = live
-    ? `${advanceStatus()}${controls()}
-    <div class="between"><small>Заявок FAAB · ${r.bidCount ?? 0}</small>${r.manualLock === r.week && !r.feed.done && !r.advanceTo && !r.advanceEvent ? btn("unlock", "Открыть составы", "slim light") : ""}</div>`
+    ? `${waiverEntry()}${advanceStatus()}${controls()}
+    <div class="between">${r.manualLock === r.week && !r.feed.done && !r.advanceTo && !r.advanceEvent ? btn("unlock", "Открыть составы", "slim light") : ""}</div>`
     : "";
   return (
     title +
@@ -832,7 +840,7 @@ function managerForm(i) {
         ? btn("remove:" + i, "Исключить из лобби", "full danger")
         : "") +
       (r.stage === "season"
-        ? `<div class="adminTitle">Бюджет FAAB</div>${field("Новый остаток · сейчас $" + t.budget, intBox("cash", t.budget, 0, 1000))}<input id="why" maxlength="100" placeholder="Причина для журнала">${btn("saveBalance:" + i, "Изменить остаток", "full")}<small>Суммы поданных ставок остаются закрытыми.</small>`
+        ? `<div class="adminTitle">Бюджет FAAB</div>${field("Новый остаток · сейчас $" + t.budget, intBox("cash", t.budget, 0, 1000))}<input id="why" maxlength="100" placeholder="Причина для журнала">${btn("saveBalance:" + i, "Изменить остаток", "full")}<small>Все заявки доступны в разделе «Вейверы».</small>`
         : ""),
   );
 }
@@ -860,6 +868,7 @@ function home() {
  ${data.admin ? btn("copy", "Код " + esc(code), "ghost slim") : ""}
  ${own() ? btn("notify", ic("bell") + (r.notify ? "Уведомления вкл." : "Уведомлять в ЛС"), "slim " + (r.notify ? "light" : "ghost")) : ""}</div>
  ${data.admin ? btn("page:commissioner", ic("tune") + '<span class="grow">Панель комиссионера</span>' + ic("next"), "adminEntry full") : ""}
+ ${waiverEntry()}
  ${r.lottery ? btn("viewLottery", ic("star") + '<span class="grow">Жеребьёвка · первый раунд</span>' + ic("next"), "full drawLink") : ""}
  ${lobby ? draftCard() : ""}
  ${own() && r.stage !== "done" ? btn("avatar", badge(r.me, 38) + '<span class="grow cut">' + team(r.me) + "<small>" + (own().badge ? "Изменить аватарку" : "Поставить аватарку") + "</small></span>" + ic("next"), "full avatarBtn") : ""}
@@ -871,7 +880,7 @@ function home() {
  <details><summary>Как играть</summary>
  <p><b>Драфт.</b> За 12 раундов каждый набирает 12 игроков. ${r.lottery ? "Порядок определила жеребьёвка" : r.fixedOrder ? "Порядок задан комиссионером" : "Порядок случайный"}. В каждом раунде он разворачивается. Автопик закрывает 1 QB, 2 RB, 2 WR и 1 TE, затем FLEX и запас. Среди подходящих игроков в приоритете ваша очередь, затем ADR с поправкой на состав.</p>
  <p><b>Состав.</b> В старте QB, два RB, два WR, TE и FLEX (RB, WR или TE). Ещё пять мест в запасе. Лимиты на состав — 2 QB, 6 RB и 4 TE. Вручную выставьте старт до первого матча недели. Травма и BYE не вызывают замену.</p>
- <p><b>Свободные игроки.</b> Бюджет на сезон · $${r.faab ?? 100} FAAB. Одновременно можно подать пять закрытых заявок. Выигрывает наибольшая подходящая ставка. При равной ставке решает очередь. Её начальный порядок обратен драфту, после победы команда уходит в конец.</p>
+ <p><b>Свободные игроки.</b> Бюджет на сезон · $${r.faab ?? 100} FAAB. Одновременно можно подать пять заявок. Комиссионеры видят все ставки. Остальные участники видят свои заявки и победителей после разбора. Выигрывает наибольшая подходящая ставка. При равной ставке решает очередь. Её начальный порядок обратен драфту, после победы команда уходит в конец.</p>
  <p><b>Матчи.</b> В регулярке каждую неделю вы играете против одного соперника. Суммируются FP семёрки по статистике MEGA в NeonSportz. До первого матча комиссионер разбирает заявки и закрывает составы. ${data.autoAdvance ? "После Advance и загрузки результатов бот подводит итоги автоматически." : "После экспорта всех игр комиссионер подтверждает итоги."}</p>
  <p><b>Таблица.</b> За победу — 2 очка, за ничью — 1. При равенстве выше команда с большей суммой FP, затем с меньшим числом пропущенных, затем по порядку драфта.</p>
  <p><b>Плей-офф.</b> ${playoffText()} В каждом раунде один матч. При ничьей побеждает команда выше в таблице регулярки.</p></details>${sync}</div>`;
@@ -1100,8 +1109,7 @@ function controls() {
     );
   if (r.stage === "season")
     buttons = openWeek()
-      ? btn("waivers", "Разобрать заявки", "full ghost") +
-        btn("lock", "Закрыть составы", "main")
+      ? btn("lock", "Закрыть составы", "main")
       : btn(
           "finish",
           data.autoAdvance ? "Подтвердить вручную" : "Подтвердить итоги недели",
@@ -2291,6 +2299,7 @@ function table() {
    <div class="scroll"><table class="standings"><tr><th>Команда</th><th>В–П–Н</th><th>Очки</th><th>Против</th></tr>
  ${r.table.map((row, i) => `${i === po && started ? `<tr class="qualification"><td colspan="4">Граница плей-офф · топ-${po}</td></tr>` : ""}<tr class="${row.team === r.me ? "myStanding light" : ""}"><td>${btn("view:" + row.team, `<span>${i + 1}</span>${badge(row.team, 23)}<b>${team(row.team)}</b>`, "plain")}</td><td>${row.w}–${row.l}–${row.d}</td><td>${num(row.pf)}</td><td>${num(row.pa)}</td></tr>`).join("")}</table></div>
  <p class="small">Регулярка до ${firstPO(r) - 1}-й недели. Плей-офф с ${firstPO(r)}-й. Финал — неделя ${r.end}.</p>
+ ${waiverEntry()}
  ${r.picks.length ? "<details><summary>Драфтборд</summary>" + board() + "</details>" : ""}<h3>Сделки</h3>${r.log.map((x) => `<div class="box">${esc(x)}</div>`).join("") || empty("Пока нет сделок")}</div>`;
 }
 const colors = {
@@ -2673,6 +2682,7 @@ document.addEventListener("input", (e) => {
   if (e.target.id === "compareQuery") compareSearch();
   if (e.target.id === "mockSearch") mockRows();
   if (e.target.id === "pickSearch") renderAdminChoices();
+  if (e.target.id === "waiverSearch") waiverRows();
   if (["start", "end"].includes(e.target.id)) timePreview();
   if (e.target.id === "query") {
     q = e.target.value;
@@ -2717,6 +2727,9 @@ document.addEventListener("change", (e) => {
     case "draftMode":
       refreshPlan();
       return;
+    case "waiverWeek":
+    case "waiverTeam":
+      return waiverRows();
     case "pickFilter":
       return renderAdminChoices();
     case "mockN":
@@ -3117,17 +3130,17 @@ document.addEventListener("click", async (e) => {
       );
       return;
     case "waivers":
-      confirmOp(
-        "waivers",
-        "Обработать заявки?",
-        "Сначала разберём самые высокие ставки. При равенстве решает приоритет. Непринятые обмены будут отменены.",
-      );
-      return;
+      return openWaivers(v);
+    case "waiverTab":
+      return waiverTab(v);
+    case "waiverConfirm":
+      return waiverConfirm();
     case "lock":
-      confirmOp(
-        "lock",
+      popup(
         "Закрыть составы?",
-        "Изменения будут недоступны до следующей недели. Необработанные заявки и обмены сгорят.",
+        `<p>Изменения будут недоступны до следующей недели. Открытые обмены будут отменены.</p>
+         ${r.bidCount ? `<p class="warn">Необработанных заявок FAAB — ${r.bidCount}. При закрытии они будут сняты без списания.</p>${btn("waivers:pending", "Посмотреть заявки", "ghost full")}` : ""}
+         ${btn("ok:lock", "Подтвердить закрытие", "main")}`,
       );
       return;
     case "finish":
@@ -3716,6 +3729,244 @@ function tradeCards() {
     )
     .join("");
 }
+function waiverEntry() {
+  if (!["season", "done"].includes(r.stage)) return "";
+  const n = data.admin ? r.bidCount : r.bids?.length;
+  const note = n
+    ? (data.admin ? "На рассмотрении · " : "Мои заявки · ") + n
+    : "Итоги и история ставок";
+  return btn(
+    "waivers",
+    ic("trade") +
+      `<span class="grow cut">Вейверы · FAAB<small>${note}</small></span>` +
+      ic("next"),
+    "full avatarBtn waiverLink",
+  );
+}
+
+async function openWaivers(tab) {
+  const league = code;
+  popup(
+    "Вейверы · FAAB",
+    '<div id="waiverBox" class="stack">Загружаем заявки…</div>',
+  );
+  sheet.scrollTop = 0;
+  const box = $("#waiverBox");
+  try {
+    const report = await api("waiverReport");
+    if (
+      sheet.open &&
+      box === $("#waiverBox") &&
+      code === league &&
+      report.rev > r.rev
+    )
+      await load();
+    if (!sheet.open || box !== $("#waiverBox") || league !== code) return;
+    if (report.week !== r.week || report.rev < r.rev) return changedWaivers();
+    sheet.dataset.rev = report.rev;
+    box.report = report;
+    waiverTab(tab || (report.active.length ? "pending" : "results"));
+  } catch (e) {
+    if (box.isConnected)
+      box.innerHTML = `<p>${esc(e.message)}</p>${btn("waivers", "Попробовать снова", "ghost")}`;
+  }
+}
+function changedWaivers() {
+  popup(
+    "Список изменился",
+    "<p>Получены новые данные лиги. Обновите заявки перед обработкой.</p>" +
+      btn("waivers", "Обновить список", "primary"),
+  );
+}
+function waiverTab(tab) {
+  const box = $("#waiverBox"),
+    report = box.report;
+  const { active, batches, legacy } = report,
+    pending = tab === "pending";
+  const weeks = [
+    ...new Set([
+      ...batches.map((x) => x.week),
+      ...legacy.map((x) => Number(x.match(/^Нед\. (\d+)/)?.[1])),
+    ]),
+  ].sort((a, b) => b - a);
+  const title = data.admin ? "Заявки" : "Мои заявки";
+  const help = data.admin
+    ? "Вам видны все ставки лиги."
+    : "До обработки видны ваши заявки. В итогах — ваши ставки и все победители.";
+  const options = [
+    ["", "Все команды"],
+    ...r.members.map((m, i) => [i, m.name]),
+  ];
+  box.dataset.tab = tab;
+  box.innerHTML = `<div class="waiverTabs">${tabs(
+    "waiverTab",
+    [
+      ["pending", title + " · " + active.length],
+      ["results", "Итоги"],
+    ],
+    tab,
+  )}
+    ${btn("waivers:" + tab, ic("refresh"), "plain", false, "Обновить список")}</div>
+    <small>${help}</small>
+    ${pending ? `<div class="between"><b>Неделя ${report.week}</b><small>${openWeek() ? "Приём открыт" : "Приём закрыт"}</small></div>` : ""}
+    ${
+      (pending ? active.length : batches.length || legacy.length)
+        ? `<div class="waiverFilters">
+       ${!pending ? sel("waiverWeek", [["", "Все недели"], ...weeks.map((w) => [w, "Неделя " + w])], "") : ""}
+       ${!pending || data.admin ? sel("waiverTeam", options, "") : ""}
+       <input id="waiverSearch" type="search" aria-label="Поиск по игроку или команде" placeholder="Игрок, команда или логин">
+     </div>`
+        : ""
+    }
+    <div id="waiverRows" class="stack"></div>
+    ${pending && data.admin && active.length && openWeek() ? `<div class="waiverFooter">${btn("waiverConfirm", "Обработать все заявки · " + active.length, "main")}</div>` : ""}`;
+  waiverRows();
+  sheet.scrollTop = 0;
+}
+function waiverConfirm() {
+  const report = $("#waiverBox").report;
+  if (
+    !data.admin ||
+    !report.active.length ||
+    !openWeek() ||
+    r.rev !== report.rev
+  )
+    return changedWaivers();
+  const teams = new Set(report.active.map((x) => x.team)).size;
+  popup(
+    "Обработать все заявки?",
+    `<div class="stack" id="waiverConfirm">
+    <div class="hero"><b>Неделя ${report.week} · ${report.active.length} заявок</b><small>Команд участвует · ${teams}</small></div>
+    <p>Будут обработаны все заявки, включая скрытые фильтрами. При равной ставке решает приоритет на момент выбора. После победы команда уходит в конец очереди.</p>
+    <p class="warn">Открытые предложения обмена будут отменены.</p>
+    ${btn("ok:waivers", "Подтвердить разбор", "main")}${btn("waivers:pending", "Назад к заявкам", "ghost")}</div>`,
+  );
+  sheet.scrollTop = 0;
+}
+const waiverPlayer = (id) => by[id]?.name || "Игрок №" + id;
+function waiverBid(row, winner) {
+  const { status, bid, team: i, name, drop, priority, budget, left } = row;
+  const won = status === "won",
+    miss = status === "tie" || status === "outbid";
+  const why = {
+    won: "Получил игрока",
+    outbid: "Перебили ставку",
+    tie: "Равная ставка · уступил по очереди",
+    taken: "Игрок уже в составе другой команды",
+    budget: "Не хватило бюджета",
+    eliminated: "Команда выбыла",
+    dropped: "Игрок на отчисление уже ушёл",
+    locked: "Составы закрылись до разбора",
+    trade: "Отменена после обмена",
+    invalid: row.reason || "Состав изменился",
+  };
+  const handle = r.members[i]?.username;
+  const owner = handle ? "@" + esc(handle) : "";
+  const priorityNote =
+    priority != null && (!status || won || status === "tie")
+      ? (status ? " · " : "") + "Приоритет №" + priority
+      : "";
+  const cost =
+    budget != null ? `FAAB $${budget}${won ? " → $" + left : ""}` : "";
+  const explanation =
+    miss && winner ? ` · ${esc(winner.name)} ($${winner.bid})` : "";
+  const dropLabel = drop
+    ? (won
+        ? "Отчислен · "
+        : status
+          ? "В заявке на отчисление · "
+          : "На отчисление · ") + esc(waiverPlayer(drop))
+    : "Свободное место";
+  return `<div class="waiverBid ${won ? "won" : ""}">
+    <div class="row">${badge(i, 26)}<div class="grow"><b>${esc(name)}</b>${owner ? `<small>${owner}</small>` : ""}</div><strong>$${bid}</strong></div>
+    <div class="bidStatus ${won ? "light" : status ? "warn" : ""}">${status ? esc(why[status]) + explanation : ""}${priorityNote}</div>
+    <small>${dropLabel}</small>${cost ? `<small>${cost}</small>` : ""}</div>`;
+}
+function waiverRows() {
+  const box = $("#waiverBox"),
+    report = box.report,
+    pending = box.dataset.tab === "pending";
+  const week = $("#waiverWeek")?.value || "",
+    club = $("#waiverTeam")?.value || "",
+    query = normalizeQuery($("#waiverSearch")?.value);
+  const matches = (row) =>
+    (!club || row.team === +club) &&
+    (!query ||
+      [
+        row.name,
+        r.members[row.team]?.name,
+        "@" + (r.members[row.team]?.username || ""),
+        waiverPlayer(row.id),
+        row.drop && waiverPlayer(row.drop),
+      ].some((x) => x && normalizeQuery(x).includes(query)));
+  const batches = pending
+    ? [{ week: report.week, rows: report.active }]
+    : report.batches;
+  const html = [];
+  for (const batch of batches) {
+    if (week && batch.week !== +week) continue;
+    const rows = batch.rows.filter(matches);
+    if (!rows.length) continue;
+    const groups = new Map(),
+      winners = new Map();
+    for (const row of batch.rows)
+      if (row.status === "won") winners.set(row.id, row);
+    for (const row of rows) {
+      if (!groups.has(row.id)) groups.set(row.id, []);
+      groups.get(row.id).push(row);
+    }
+    const wins = rows.filter((x) => x.status === "won");
+    const timestamp = batch.stamp
+      ? new Date(batch.stamp * 1000).toLocaleString("ru-RU", {
+          timeZone: "Europe/Moscow",
+          day: "2-digit",
+          month: "2-digit",
+          hour: "2-digit",
+          minute: "2-digit",
+        }) + " МСК"
+      : "";
+    const type = { run: "Разбор", trade: "Обмен", locked: "Закрытие составов" }[
+      batch.kind
+    ];
+    const totals = pending
+      ? `Заявок · ${rows.length}　Игроков · ${groups.size}`
+      : batch.kind === "run"
+        ? `${data.admin ? "Заявок · " + rows.length + "　" : ""}Выиграно · ${wins.length}　Списано · $${wins.reduce((n, x) => n + x.bid, 0)}`
+        : `Снято заявок · ${rows.length}`;
+    html.push(`<section class="stack waiverBatch">
+      ${pending ? "" : `<div class="between"><b>Неделя ${batch.week} · ${type}</b><small>${timestamp}</small></div>`}
+      <div class="bidTotals">${totals}</div>
+      ${[...groups.entries()]
+        .map(([id, bids]) => {
+          const p = by[id];
+          return `<div class="waiverGroup"><div class="row waiverPlayer">${p ? face(p) : ""}<div class="grow"><b>${esc(waiverPlayer(id))}</b>${p ? `<small>${esc(p.pos)} · ${esc(p.team)}</small>` : ""}</div>${data.admin ? `<small>Ставок · ${bids.length}</small>` : ""}</div>
+          ${bids.map((row) => waiverBid(row, winners.get(id))).join("")}</div>`;
+        })
+        .join("")}</section>`);
+  }
+  if (!pending) {
+    const legacy = report.legacy.filter(
+      (line) =>
+        (!week || line.startsWith("Нед. " + week + " ")) &&
+        (!club || line.includes(" · " + r.members[+club].name + " • + ")) &&
+        normalizeQuery(line).includes(query),
+    );
+    if (legacy.length)
+      html.push(
+        `<section class="stack"><b>До обновления</b><small>Сохранились только выигравшие ставки.</small>${legacy.map((line) => `<div class="box">${esc(line)}</div>`).join("")}</section>`,
+      );
+  }
+  $("#waiverRows").innerHTML =
+    html.join("") ||
+    empty(
+      query || week || club
+        ? "Нет совпадений. Измените поиск или фильтры."
+        : pending
+          ? "Сейчас нет активных заявок."
+          : "Итогов пока нет.",
+    );
+}
+
 function budgetPanel() {
   return `<div class="budgetTools">
     <div><b>FAAB · $${own().budget ?? 100}</b><small>Приоритет №${r.priority.indexOf(r.me) + 1}</small></div>
@@ -3746,7 +3997,7 @@ function dealWindow(id) {
           existing?.[1],
         ),
       ) +
-      '<p class="small">Закрытые ставки до разбора. Списывается только выигравшая ставка. Если денег не хватит или игрок уже ушёл, заявка пропускается. При равенстве решает приоритет.</p>' +
+      '<p class="small">Комиссионеры видят все ставки. Остальные участники увидят сумму вашей ставки только в случае победы. Деньги списываются только за выигранные заявки. Если денег не хватит или игрок уже ушёл, заявка пропускается. При равенстве решает приоритет.</p>' +
       btn("senddeal:" + id, "Сохранить заявку", "main"),
   );
 }

@@ -462,36 +462,99 @@ def set_bids(t, bids):
     t["claim"] = bids[0][:2] if bids else None
 
 
-def lock(s):
+def bid_rows(s, teams=None):
+    """Snapshot active bids without exposing Telegram IDs or changing their order."""
+    rows = []
+    for rank, i in enumerate(s["priority"], 1):
+        if teams is not None and i not in teams:
+            continue
+        t = s["members"][i]
+        for new, old, bid in claims(t):
+            rows.append(
+                dict(
+                    team=i,
+                    name=t["name"],
+                    id=new,
+                    drop=old,
+                    bid=bid,
+                    priority=rank,
+                    budget=t.get("budget", 100),
+                )
+            )
+    return rows
+
+
+def record_bids(s, rows, stamp, kind):
+    if rows:
+        s.setdefault("waiverHistory", []).insert(
+            0, dict(week=s["week"], stamp=stamp, kind=kind, rows=rows)
+        )
+
+
+def clear_bids(s, teams, stamp, kind):
+    # Automatic lock and accepted trades used to remove pending bids silently.
+    rows = bid_rows(s, teams)
+    for row in rows:
+        row.update(status=kind, left=row["budget"])
+    record_bids(s, rows, stamp, kind)
+    for i in teams:
+        set_bids(s["members"][i], [])
+
+
+def lock(s, stamp=None):
     s.update(locked=True, trades=[])
     s.pop("manualLock", None)
-    for t in s["members"]:
-        set_bids(t, [])
+    clear_bids(s, range(len(s["members"])), stamp, "locked")
 
 
-def waivers(s, pool):
+def waivers(s, pool, stamp=None):
+    pending = bid_rows(s)
+    check(pending, "Нет заявок для обработки")
     owned = {p for t in s["members"] for p in t["roster"]}
-    pending = [
-        (price, i, new, old)
-        for i in s["priority"]
-        for new, old, price in claims(s["members"][i])
-    ]
+    winners = {}
+    winning_orders = {}
+    results = []
     for t in s["members"]:
         set_bids(t, [])
     while pending:
+        # A win moves that team to the back immediately, including within a run.
         b = max(
             range(len(pending)),
-            key=lambda j: (pending[j][0], -s["priority"].index(pending[j][1])),
+            key=lambda j: (pending[j]["bid"], -s["priority"].index(pending[j]["team"])),
         )
-        price, i, new, old = pending.pop(b)
+        row = pending.pop(b)
+        results.append(row)
+        price, i, new, old = row["bid"], row["team"], row["id"], row["drop"]
         t = s["members"][i]
-        if new in owned or price > t.get("budget", 100) or not is_contender(s, i):
+        budget = t.get("budget", 100)
+        row.update(budget=budget, left=budget, priority=s["priority"].index(i) + 1)
+        if new in owned:
+            prior = winners.get(new)
+            if prior and price == prior["bid"]:
+                # Show both priority numbers from the moment this tie was decided.
+                row["priority"] = winning_orders[new].index(i) + 1
+            row["status"] = (
+                "taken" if not prior else "tie" if price == prior["bid"] else "outbid"
+            )
+            continue
+        if price > budget:
+            row["status"] = "budget"
+            continue
+        if not is_contender(s, i):
+            row["status"] = "eliminated"
+            continue
+        if old and old not in t["roster"]:
+            row["status"] = "dropped"
             continue
         try:
             roster = replacement(t["roster"], old, new, pool)
-        except ValueError:
+        except ValueError as exc:
+            row.update(status="invalid", reason=str(exc))
             continue
-        t.update(roster=roster, budget=t.get("budget", 100) - price)
+        row.update(status="won", left=budget - price)
+        winners[new] = row
+        winning_orders[new] = s["priority"][:]
+        t.update(roster=roster, budget=budget - price)
         owned.add(new)
         s["priority"].remove(i)
         s["priority"].append(i)
@@ -500,6 +563,7 @@ def waivers(s, pool):
             0,
             f"Нед. {s['week']} · {t['name']} • + {pool[new]['name']}{drop} · ${price}",
         )
+    record_bids(s, results, stamp, "run")
     s["trades"] = []
     clean_block(s)
 
@@ -544,7 +608,7 @@ def deal_rosters(s, x, pool):
     return result
 
 
-def market(s, me, d, pool):
+def market(s, me, d, pool, stamp=None):
     teams = s["members"]
     t = teams[me]
     a = d["action"]
@@ -606,8 +670,7 @@ def market(s, me, d, pool):
         check(me == x["dst"])
         other = teams[x["src"]]
         other["roster"], t["roster"] = deal_rosters(s, x, pool)
-        for side in (other, t):
-            set_bids(side, [])
+        clear_bids(s, (x["src"], me), stamp, "trade")
         send, take = package(x["give"]), package(x["get"])
         names = lambda group: ", ".join(pool[p]["name"] for p in group)
         s["log"].insert(
@@ -759,11 +822,11 @@ def action(s, uid, admin, d, pool, feed, now):
         return
     check(not s["locked"] and not feed.get("done"), "Составы на эту неделю закрыты")
     if a == "lock" and admin:
-        lock(s)
+        lock(s, now)
         s["manualLock"] = s["week"]
         return
     if a == "waivers" and admin:
-        waivers(s, pool)
+        waivers(s, pool, now)
         return
     check(me >= 0 and is_contender(s, me), "Команда завершила сезон")
     if a in ("offer", "accept", "block") and not (a == "block" and d.get("remove")):
@@ -778,4 +841,4 @@ def action(s, uid, admin, d, pool, feed, now):
         )
         roster[i], roster[j] = roster[j], roster[i]
     else:
-        market(s, me, d, pool)
+        market(s, me, d, pool, now)

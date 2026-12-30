@@ -129,7 +129,7 @@ class Store:
     def put(self, code, s):
         # The next week may already have results when a draft or week closes.
         if s["stage"] == "season" and not s["locked"] and self.week(s).get("done"):
-            game.lock(s)
+            game.lock(s, now())
         if s["stage"] == "season" and not s["locked"] and s.get("botWeek") != s["week"]:
             cpu = next((t for t in s["members"] if t.get("bot")), None)
             if cpu and self.week(s).get("opponents"):
@@ -183,7 +183,7 @@ class Store:
                 and (not s["locked"] or s.get("manualLock") == week)
             ):
                 locked = json.loads(json.dumps(s))
-                game.lock(locked)
+                game.lock(locked, now())
                 locked["rev"] += 1
                 self.put(code, locked)
             elif (
@@ -213,6 +213,43 @@ class Store:
             game.check(len(watch) < 100, "Можно отметить до 100 игроков")
             watch.append(pid)
         self.save("watch:" + str(uid), watch)
+
+    def waiver_report(self, code, uid, admin):
+        s = self.rooms.get(code)
+        game.check(s, "Код лиги не найден")
+        me = game.seat(s, uid)
+        game.check(admin or me >= 0, "Нет доступа к этой лиге")
+        active = game.bid_rows(s, None if admin else {me})
+        active.sort(key=lambda row: (-row["bid"], row["priority"]))
+        batches = []
+        wins = 0
+        for batch in s.get("waiverHistory", []):
+            visible = []
+            for row in batch["rows"]:
+                won = row["status"] == "won"
+                wins += int(won)
+                if admin or row["team"] == me:
+                    visible.append(row)
+                elif won:
+                    # Only publish the transaction already present in the league log.
+                    visible.append(
+                        {
+                            k: row[k]
+                            for k in ("team", "name", "id", "drop", "bid", "status")
+                        }
+                    )
+            if visible:
+                batches.append(dict(batch, rows=visible))
+        # Old versions only retained successful bids in the public transaction log.
+        # Its newest wins have structured records; leave only older ones here.
+        legacy = [
+            line
+            for line in s.get("log", [])
+            if re.fullmatch(r"Нед\. \d+ · .+ • \+ .+ · \$\d+", line)
+        ][wins:]
+        return dict(
+            week=s["week"], rev=s["rev"], active=active, batches=batches, legacy=legacy
+        )
 
     def history(self, room):
         chain = []
@@ -314,7 +351,7 @@ class Store:
                 s.pop("advanceEvent", None)
                 target = s.pop("advanceTo", 0)
                 if s["stage"] == "season" and s["week"] < target:
-                    game.lock(s)
+                    game.lock(s, stamp)
                     s["advanceTo"] = target
             if d["action"] not in ("queue", "notify", "ready"):
                 s["rev"] += 1
@@ -457,6 +494,7 @@ class Store:
             if s["stage"] == "season"
             else [],
         )
+        data["room"].pop("waiverHistory", None)
         data["room"].pop("predecessor", None)
         data["room"].pop("turnClock", None)
         data["room"].pop("savedTurn", None)
@@ -592,7 +630,7 @@ class Server:
             if target <= s["week"] or target == s.get("advanceTo"):
                 continue
             pending = json.loads(json.dumps(s))
-            game.lock(pending)
+            game.lock(pending, now())
             pending.update(advanceTo=target, rev=s["rev"] + 1)
             self.store.put(code, pending)
             LOG.info(
@@ -1023,6 +1061,11 @@ class Server:
             code = str(d.get("code", "")).strip().upper()
             if a == "profile":
                 return web.json_response(await self.profile(uid, d))
+            if a == "waiverReport":
+                return web.json_response(
+                    self.store.waiver_report(code, uid, admin),
+                    headers={"Cache-Control": "no-store"},
+                )
             if a == "records":
                 room = self.store.rooms.get(code)
                 game.check(room and (admin or game.seat(room, uid) >= 0))

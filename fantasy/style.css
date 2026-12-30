@@ -285,6 +285,136 @@ button.powerRow.ownRow {
     gap: 6px;
   }
 }
+/* Waivers */
+.waiverLink {
+  background: linear-gradient(102deg, #172e41, #152437);
+  border: 1px solid #264453;
+}
+.waiverLink > svg:first-child {
+  color: var(--teal);
+}
+#waiverBox,
+#waiverRows,
+.waiverBatch {
+  grid-template-columns: minmax(0, 1fr);
+}
+.waiverTabs {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+.waiverTabs .tabs {
+  margin: 0;
+  flex: 1;
+}
+.waiverTabs .plain {
+  color: var(--teal);
+  height: 40px;
+  width: 40px;
+}
+.waiverFilters {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 7px;
+}
+.waiverFilters select:first-child:nth-last-child(2) {
+  grid-column: 1/-1;
+}
+.waiverFilters input {
+  grid-column: 1/-1;
+}
+.waiverFilters select {
+  padding: 10px;
+  font-size: 14px;
+}
+.waiverBatch + .waiverBatch {
+  padding-top: 16px;
+  border-top: 1px solid var(--line);
+}
+.waiverBatch .between {
+  flex-wrap: wrap;
+  gap: 4px;
+}
+.bidTotals {
+  color: #a7c7df;
+  font-size: 12px;
+  line-height: 1.55;
+  font-weight: 600;
+}
+.waiverGroup {
+  background: #121d30;
+  border-radius: 16px;
+  overflow: hidden;
+  border: 1px solid #263852;
+}
+.waiverPlayer {
+  background: #1b2b44;
+  padding: 11px 14px;
+  font-size: 16px;
+}
+.waiverPlayer .face {
+  width: 37px;
+  height: 37px;
+}
+.waiverPlayer b,
+.waiverBid b,
+.waiverBid small,
+.bidStatus {
+  overflow-wrap: anywhere;
+}
+.waiverBid {
+  padding: 13px 15px;
+}
+.waiverBid + .waiverBid {
+  border-top: 1px solid #25334b;
+}
+.waiverBid.won {
+  background: #40f5cb0a;
+  box-shadow: inset 3px 0 var(--teal);
+}
+.waiverBid strong {
+  font-size: 21px;
+  letter-spacing: -0.4px;
+}
+.waiverBid.won strong {
+  color: var(--teal);
+}
+.waiverBid .row {
+  gap: 8px;
+}
+.waiverBid .row small {
+  margin-top: 0;
+}
+.waiverBid small {
+  color: #abbdd6;
+  line-height: 1.4;
+}
+.bidStatus {
+  font-size: 12px;
+  line-height: 1.4;
+  font-weight: 680;
+  margin-top: 8px;
+}
+.waiverFooter {
+  position: sticky;
+  bottom: 0;
+  padding: 10px 0 max(6px, var(--safe));
+  background: var(--ink);
+  z-index: 2;
+}
+@media (max-width: 365px) {
+  .waiverTabs .tabs {
+    gap: 10px;
+  }
+  .waiverPlayer,
+  .waiverBid {
+    padding: 11px;
+  }
+  .waiverTabs .tabs button {
+    font-size: 13px;
+  }
+}
 /* Active season */
 .groupLabels {
   position: sticky;

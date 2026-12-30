@@ -46,6 +46,10 @@ def history(s, now, who, note):
 
 
 def standard_note(s, old, a, d):
+    if a == "waivers":
+        rows = s["waiverHistory"][0]["rows"]
+        won = [row for row in rows if row["status"] == "won"]
+        return f"Неделя {s['week']} · FAAB · заявок {len(rows)}, выполнено {len(won)}, списано ${sum(row['bid'] for row in won)}"
     if a == "remove":
         return "Из лобби исключена команда " + old["members"][d["team"]]["name"]
     return {
@@ -55,7 +59,6 @@ def standard_note(s, old, a, d):
         "pause": "Драфт на паузе",
         "resume": "Драфт продолжен",
         "lock": f"Неделя {s['week']} · составы закрыты",
-        "waivers": f"Неделя {s['week']} · заявки разобраны",
         "close": f"Неделя {old['week'] if old else s['week']} · итоги подтверждены",
     }.get(a)
 
