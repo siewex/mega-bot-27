@@ -34,7 +34,7 @@ TEAMS = {
     "PHI": {"emoji": "🦅", "telegram": "@s_a_gromov", "custom_emoji_id": "5206328011539884358", "custom_emoji_fallback": "🦅"},
     "NYG": {"emoji": "🏙", "telegram": "@defisparta", "custom_emoji_id": "5208648389096384740", "custom_emoji_fallback": "🗽"},
     "WAS": {"emoji": "🫡", "telegram": "@Laruzz", "custom_emoji_id": "5208897394120337040", "custom_emoji_fallback": "😶"},
-    "DAL": {"emoji": "🤠", "telegram": "@Chippolllino", "custom_emoji_id": "5208937414625601188", "custom_emoji_fallback": "🤠"},
+    "DAL": {"emoji": "🤠", "telegram": "@GSlava96", "custom_emoji_id": "5208937414625601188", "custom_emoji_fallback": "🤠"},
 
     "ATL": {"emoji": "🪶", "telegram": "@Oleg_Oleynikov", "custom_emoji_id": "5206341686715754659", "custom_emoji_fallback": "🦅"},
     "TB": {"emoji": "🏴‍☠️", "telegram": "@teodossi", "custom_emoji_id": "5208947572223256404", "custom_emoji_fallback": "🏴‍☠️"},
