@@ -39,11 +39,35 @@ def track(previous, room, chat):
     if not starting and previous["stage"] != "draft":
         return
     before, after = len(previous["picks"]), len(room["picks"])
+    # Replacements keep the board length. Announce just changed picks, never
+    # every later pick. A queued but unsent pick already uses the latest board.
+    first = pending["first"] if pending else before
+    corrections = [k for k in (pending or {}).get("corrections", []) if k < after]
+    changed = [
+        k for k in range(min(before, after)) if previous["picks"][k] != room["picks"][k]
+    ]
+    if changed:
+        # Even if the edited slot is still pending, an older send may be in
+        # flight. Its receipt must not suppress the corrected announcement.
+        corrections = list(
+            dict.fromkeys(corrections + [k for k in changed if k < first])
+        )
+        room["draftPost"] = dict(
+            pending or {},
+            chat=chat,
+            first=first,
+            key=room["rev"],
+            corrections=corrections,
+        )
     if after < before:
         # Invalidate any in-flight delivery covering the old version of this pick.
         first = min(pending["first"], after) if pending else after
         room["draftPost"] = dict(
-            chat=chat, first=first, key=room["rev"], undoFrom=after
+            chat=chat,
+            first=first,
+            key=room["rev"],
+            undoFrom=after,
+            corrections=corrections,
         )
     elif not pending and (starting or after > before):
         room["draftPost"] = dict(
@@ -64,7 +88,9 @@ def message(room, pool, username, stamp, *, link=True):
     event = room["draftPost"]
     board = room["picks"]
     first = event["first"]
-    end = min(first + MAX_PICKS, len(board))
+    corrections = event.get("corrections", [])
+    edits = corrections[:MAX_PICKS]
+    end = min(first + MAX_PICKS - len(edits), len(board))
     live = room["stage"] == "draft"
     if live and draft_clock.wake_at(draft_clock.night(room), stamp):
         return None
@@ -75,21 +101,34 @@ def message(room, pool, username, stamp, *, link=True):
         lines.append(
             "↩️ Комиссионер отменил выбор с пика " + label(room, event["undoFrom"]) + "."
         )
-    for k in range(first, end):
+    for k in [*edits, *range(first, end)]:
         pick = board[k]
         team = room["members"][pick["team"]]
+        if pick["id"] is None:
+            lines.append(
+                f"\n↩️ Пик <b>{label(room, k)}</b> возвращён команде {safe(team['name'])}. Остальные пики сохранены."
+            )
+            continue
         player = pool[pick["id"]]
         handle = None if team.get("bot") else username(team["uid"])
         owner = f" ({safe(handle)})" if handle else ""
         details = " · ".join(
             safe(player[key]) for key in ("pos", "team") if player.get(key)
         )
-        extra = " · Автопик" if pick["auto"] else ""
+        extra = (
+            " · Автопик"
+            if pick["auto"]
+            else " · Выбор комиссионера"
+            if pick.get("commissioner")
+            else ""
+        )
+        if k in edits:
+            extra = " · Замена" + extra
         lines.append(
             f"\n<b>{label(room, k)}</b> · {safe(team['name'])}{owner}{extra}\n"
             f"→ <b>{safe(player['name'])}</b> · {details}"
         )
-    finished = end == len(board)
+    finished = end == len(board) and len(edits) == len(corrections)
     if finished and not live:
         lines.append("\n🏁 <b>Драфт завершён!</b> Все составы собраны.")
     elif finished:
@@ -108,9 +147,16 @@ def message(room, pool, username, stamp, *, link=True):
             if link:
                 who = f'<a href="tg://user?id={int(uid)}">{who}</a>'
             club = f" · {name}" if handle else ""
+            at = engine.pick_index(room)
             repeat = board and board[-1]["team"] == engine.turn(room)
-            prompt = "снова твой ход" if repeat else "твой ход"
-            lines.append(f"\n👉 {who}, {prompt}! <b>{label(room, end)}</b>{club}")
+            prompt = (
+                "выбери заново"
+                if "repickAt" in room
+                else "снова твой ход"
+                if repeat
+                else "твой ход"
+            )
+            lines.append(f"\n👉 {who}, {prompt}! <b>{label(room, at)}</b>{club}")
             due = datetime.fromtimestamp(room["deadline"], draft_clock.MOSCOW)
             lines.append(f"⏱ Автопик {due:%d.%m в %H:%M:%S} МСК")
     return "\n".join(lines), end, finished
@@ -141,6 +187,7 @@ class Announcer:
                 not room["deadline"]
                 and event["first"] == len(room["picks"])
                 and "undoFrom" not in event
+                and not event.get("corrections")
                 and not event.get("opening")
             )
         ):
@@ -183,7 +230,10 @@ class Announcer:
                 saved.pop("draftPost", None)
             else:
                 saved["draftPost"] = dict(
-                    chat=event["chat"], key=event["key"], first=end
+                    chat=event["chat"],
+                    key=event["key"],
+                    first=end,
+                    corrections=event.get("corrections", [])[MAX_PICKS:],
                 )
             self.store.put(code, saved)
         except TelegramRetryAfter as exc:

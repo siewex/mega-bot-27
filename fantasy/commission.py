@@ -16,6 +16,10 @@ ACTIONS = {
     "extend",
     "forcePick",
     "undo",
+    "rewind",
+    "reopenPick",
+    "editPick",
+    "commissionPick",
     "renameTeam",
     "balance",
     "tradeRules",
@@ -56,27 +60,85 @@ def standard_note(s, old, a, d):
     }.get(a)
 
 
-def undo(s, pool):
-    game.check(not s["deadline"], "Сначала поставьте драфт на паузу")
+def select_previous(s, d):
+    at = number(d["at"], 0, len(s["picks"]) - 1)
+    pick = s["picks"][at]
     game.check(
-        any(not s["members"][p["team"]].get("bot") for p in s["picks"]),
-        "Нет выбора участника для отмены",
+        d.get("expectedId") == pick["id"] and pick["id"],
+        "Этот пик изменился. Откройте список заново",
     )
-    reverted = []
-    while s["picks"]:
-        pick = s["picks"].pop()
-        team = s["members"][pick["team"]]
-        pid = pick["id"]
-        team["roster"].remove(pid)
-        reverted.append(pool[pid]["name"])
-        for t in s["members"]:
-            idx = t.get("queueBefore", {}).pop(pid, None)
-            if idx is not None and len(t["queue"]) < 30 and pid not in t["queue"]:
-                t["queue"].insert(idx, pid)
-        if not team.get("bot"):
-            break
+    return at
+
+
+def undo(s, pool, at=None):
+    game.check(not s["deadline"] and "repickAt" not in s, "Откат сейчас недоступен")
+    if at is None:
+        at = next(
+            (
+                k
+                for k in reversed(range(len(s["picks"])))
+                if not s["members"][s["picks"][k]["team"]].get("bot")
+            ),
+            None,
+        )
+        game.check(at is not None, "Нет выбора участника для отмены")
+    end = len(s["picks"])
+    while len(s["picks"]) > at:
+        game.release_pick(s, s["picks"].pop())
     draft_clock.begin(s)
-    return "Отменён выбор · " + ", ".join(reversed(reverted))
+    return f"Откат с пика №{at + 1} · отменено {end - at} · ход {s['members'][game.turn(s)]['name']}"
+
+
+def manage_pick(s, d, pool, stamp):
+    game.check(not s["deadline"], "Сначала поставьте драфт на паузу")
+    a = d["action"]
+    if a in ("undo", "rewind", "editPick", "reopenPick"):
+        game.check("repickAt" not in s, "Сначала завершите повторный выбор")
+        if a == "undo":
+            return undo(s, pool)
+        at = select_previous(s, d)
+        if a == "rewind":
+            return undo(s, pool, at)
+        old = s["picks"][at]
+        idx = old["team"]
+        title = (
+            f"Пик №{at + 1} · {s['members'][idx]['name']} · {pool[old['id']]['name']}"
+        )
+        if a == "editPick":
+            game.check(
+                isinstance(d.get("id"), str) and d["id"] != old["id"],
+                "Выберите другого игрока",
+            )
+        draft_clock.suspend(s)
+        s["repickAt"] = at
+        game.release_pick(s, old)
+        s["picks"][at] = dict(team=idx, id=None, auto=False)
+        if a == "reopenPick":
+            return title + " · возвращён команде"
+        game.pick(s, pool, stamp, d["id"], commissioner=True)
+        return title + " → " + pool[d["id"]]["name"]
+    game.check(
+        not draft_clock.wake_at(draft_clock.night(s), stamp), "Идёт ночная пауза"
+    )
+    at = game.pick_index(s)
+    idx = game.turn(s)
+    manual = a == "commissionPick"
+    if manual:
+        game.check(
+            type(d.get("at")) is int
+            and d["at"] == at
+            and type(d.get("team")) is int
+            and d["team"] == idx,
+            "Ход уже изменился",
+        )
+        game.check(isinstance(d.get("id"), str), "Выберите игрока")
+    game.pick(s, pool, stamp, d["id"] if manual else None, commissioner=manual)
+    pid = s["picks"][at]["id"]
+    game.bot_turns(s, pool, stamp)
+    if s["stage"] == "draft" and s["deadline"]:
+        s.update(deadline=0, left=s["seconds"])
+    what = "Выбор комиссионера" if manual else "Автопик"
+    return f"{what} №{at + 1} · {s['members'][idx]['name']} · {pool[pid]['name']}"
 
 
 def draw(s, stamp):
@@ -232,22 +294,16 @@ def change(s, d, cat, feed, stamp):
                 )
             else:
                 s["left"] = left + extra
-            return f"Выбор №{len(s['picks']) + 1} · добавлено {label}"
-        if a == "undo":
-            return undo(s, pool)
-        if a == "forcePick":
-            game.check(
-                not draft_clock.wake_at(draft_clock.night(s), stamp),
-                "Идёт ночная пауза",
-            )
-            game.check(not s["deadline"], "Сначала поставьте драфт на паузу")
-            idx = game.turn(s)
-            game.pick(s, pool, stamp)
-            pid = s["picks"][-1]["id"]
-            game.bot_turns(s, pool, stamp)
-            if s["stage"] == "draft":
-                s.update(deadline=0, left=s["seconds"])
-            return "Автопик · " + teams[idx]["name"] + " · " + pool[pid]["name"]
+            return f"Выбор №{game.pick_index(s) + 1} · добавлено {label}"
+        if a in (
+            "forcePick",
+            "commissionPick",
+            "undo",
+            "rewind",
+            "editPick",
+            "reopenPick",
+        ):
+            return manage_pick(s, d, pool, stamp)
     if stage == "season":
         if a == "unlock":
             game.check(

@@ -124,6 +124,7 @@ const team = (i) => esc(r?.members[i]?.name ?? "—"),
   owner = (id) => r?.members.findIndex((t) => t.roster.includes(id)) ?? -1;
 const sleeping = () => Boolean(r?.pickClock?.wake);
 const longPick = () => r?.pickClock?.limit >= 3600;
+const currentPick = () => r.repickAt ?? r.picks.length;
 const mine = () =>
   r?.stage === "draft" && r.me === r.turn && r.deadline > 0 && !sleeping();
 const openWeek = () => r?.stage === "season" && !r.locked && !r.feed.done;
@@ -340,6 +341,26 @@ async function load(action = "state", params = {}) {
     )
       say("Изменения сохранены");
     reportPicks(before);
+    if (sheet.open && $("#draftManager") && +sheet.dataset.rev !== r?.rev) {
+      closeModal();
+      say("Драфт изменился. Откройте управление заново");
+    }
+    if (
+      [
+        "rewind",
+        "undo",
+        "reopenPick",
+        "commissionPick",
+        "editPick",
+        "forcePick",
+      ].includes(action) &&
+      r.stage === "draft"
+    )
+      say(
+        action === "reopenPick"
+          ? "Ход возвращён. Нажмите «Продолжить»"
+          : "Изменения сохранены. Драфт на паузе",
+      );
     if (action === "avatar")
       say(own()?.badge ? "Аватарка сохранена" : "Аватарка удалена");
     if (action === "cancelDraw") say("Жеребьёвка отменена");
@@ -662,10 +683,18 @@ function commissioner() {
         : `До недели ${r.tradeUntil ?? r.end} включительно`,
     );
   const draftActions = draftLive
-    ? `<div class="box stack"><div class="between"><div><small>Выбор №${r.picks.length + 1} · ${!r.deadline ? "Ручная пауза" : sleeping() ? "Ночная пауза" : "Идёт драфт"}</small><b>${team(r.turn)}</b></div><b id="clock"></b></div>
+    ? `<div class="box stack"><div class="between"><div><small>${r.repickAt != null ? "Повторный пик" : "Выбор"} ${pickLabel(currentPick())} · ${!r.deadline ? "Ручная пауза" : sleeping() ? "Ночная пауза" : "Идёт драфт"}</small><b>${team(r.turn)}</b></div><b id="clock"></b></div>
    <div class="actions">${btn(r.deadline ? "pause" : "resume", r.deadline ? "Пауза" : "Продолжить", "primary slim")}${btn("extend", longPick() ? "+15 мин" : "+30 сек.", "slim ghost")}</div>
-   <div class="actions">${btn("undo", "Отменить пик", "slim ghost", !!r.deadline || !r.picks.some((p) => !r.members[p.team].bot))}${btn("forcePick", "Автопик", "slim ghost", !!r.deadline || sleeping())}</div>
-   <small>Для отмены последнего выбора или автопика поставьте драфт на паузу.</small></div>`
+   ${btn("assignPlayer", ic("roster") + "Выбрать за команду", "full assignPick", !!r.deadline || sleeping())}
+   <div class="actions">${btn("manageBoard", "Исправить пик", "slim ghost", !!r.deadline || !r.picks.length || r.repickAt != null)}${btn("forcePick", "Автопик", "slim ghost", !!r.deadline || sleeping())}</div>
+   ${
+     r.repickAt != null
+       ? `<small>Остальные пики сохранены. После повторного выбора вернёмся к пику ${pickLabel(r.picks.length)} с оставшимся временем.</small>`
+       : r.deadline
+         ? "<small>Поставьте драфт на паузу, чтобы выбрать за участника, исправить один пик или откатить несколько.</small>"
+         : `${r.picks.some((p) => !r.members[p.team].bot) ? btn("undo", "Отменить последний пик", "slim plain danger") : ""}<small>После изменений нажмите «Продолжить». После последнего пика начнётся сезон.</small>`
+   }
+   </div>`
     : "";
   const weekActions = live
     ? `${advanceStatus()}${controls()}
@@ -820,7 +849,7 @@ function home() {
  <div class="box stack"><div class="between"><h3>Участники</h3>${lobby && r.joinClosed ? '<small class="warn">Регистрация закрыта</small>' : ""}</div>${memberRows()}</div>
  ${lobby && own() ? btn("leave", "Выйти из лиги", "danger") : ""}
  <details><summary>Как играть</summary>
- <p><b>Драфт.</b> За 12 раундов каждый набирает 12 игроков. ${r.lottery ? "Порядок определила жеребьёвка" : r.fixedOrder ? "Порядок задан комиссионером" : "Порядок случайный"}. В каждом раунде он разворачивается. При тайм-ауте берётся первый подходящий игрок очереди, затем лучший доступный по ADR.</p>
+ <p><b>Драфт.</b> За 12 раундов каждый набирает 12 игроков. ${r.lottery ? "Порядок определила жеребьёвка" : r.fixedOrder ? "Порядок задан комиссионером" : "Порядок случайный"}. В каждом раунде он разворачивается. Автопик закрывает 1 QB, 2 RB, 2 WR и 1 TE, затем FLEX и запас. Среди подходящих игроков в приоритете ваша очередь, затем ADR с поправкой на состав.</p>
  <p><b>Состав.</b> В старте QB, два RB, два WR, TE и FLEX (RB, WR или TE). Ещё пять мест в запасе. Лимиты на состав — 2 QB, 6 RB и 4 TE. Вручную выставьте старт до первого матча недели. Травма и BYE не вызывают замену.</p>
  <p><b>Свободные игроки.</b> Бюджет на сезон · $${r.faab ?? 100} FAAB. Одновременно можно подать пять закрытых заявок. Выигрывает наибольшая подходящая ставка. При равной ставке решает очередь. Её начальный порядок обратен драфту, после победы команда уходит в конец.</p>
  <p><b>Матчи.</b> В регулярке каждую неделю вы играете против одного соперника. Суммируются FP семёрки по статистике MEGA в NeonSportz. До первого матча комиссионер разбирает заявки и закрывает составы. ${data.autoAdvance ? "После Advance и загрузки результатов бот подводит итоги автоматически." : "После экспорта всех игр комиссионер подтверждает итоги."}</p>
@@ -1064,18 +1093,24 @@ function controls() {
     : "";
 }
 function draft() {
-  const k = r.picks.length,
-    n = r.n;
-  const seats = Array.from({ length: Math.min(7, n * 12 - k) }, (_, j) => {
-    const i = k + j,
-      t = Math.floor(i / n) % 2 ? n - 1 - (i % n) : i % n;
-    return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${pickLabel(i)}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${badge(t, 18)} ${team(t)}</div></div>`;
-  }).join("");
+  const k = currentPick(),
+    n = r.n,
+    retry = r.repickAt != null;
+  const seats = Array.from(
+    { length: Math.min(7, n * 12 - r.picks.length + Number(retry)) },
+    (_, j) => {
+      const i = retry && j ? r.picks.length + j - 1 : k + j,
+        t = Math.floor(i / n) % 2 ? n - 1 - (i % n) : i % n;
+      return `<div class="seat ${!j ? "active" : t === r.me ? "mine" : ""}"><div class="between small"><b class="${j ? "" : "light"}">${pickLabel(i)}</b>${t === r.me ? "ВЫ" : ""}</div><div class="cut">${badge(t, 18)} ${team(t)}</div></div>`;
+    },
+  ).join("");
   const last = r.picks.at(-1),
     expanded = pane === "board";
-  const recent = last
-    ? "№" + k + " · " + esc(by[last.id].name) + " → " + team(last.team)
-    : "Драфт змейкой · " + n + " команд";
+  const recent = retry
+    ? "Повторный выбор · далее " + pickLabel(r.picks.length)
+    : last
+      ? "№" + k + " · " + esc(by[last.id].name) + " → " + team(last.team)
+      : "Драфт змейкой · " + n + " команд";
   const tools = tabs(
     "pane",
     [
@@ -1091,12 +1126,12 @@ function draft() {
     : pane === "depth"
       ? depthView()
       : pane === "queue"
-        ? r.queue?.length
-          ? '<p class="small">При автопике приоритет сверху вниз</p>' +
-            r.queue.map((id) => playerRow(by[id])).join("")
-          : empty(
-              "Нажмите звезду рядом с игроком, чтобы поставить его в очередь.",
-            )
+        ? `<p class="small autoGuide">Сначала старт, затем FLEX и запас. Очередь идёт сверху вниз среди нужных позиций. Второго QB автопик возьмёт только в запас. На всю команду максимум 2 QB.</p>` +
+          (r.queue?.length
+            ? r.queue.map((id) => playerRow(by[id])).join("")
+            : empty(
+                "Нажмите звезду рядом с игроком, чтобы поставить его в очередь.",
+              ))
         : picker();
   return `<div class="draftRoom ${expanded ? "bigBoard" : ""}">
   <div class="hero between draftHead ${longPick() ? "slowHead" : ""} ${sleeping() && r.deadline ? "asleep" : ""}">
@@ -1137,11 +1172,14 @@ function draftLayout(ids) {
     bench: rest.length,
   };
 }
-function draftFit(ids, p) {
+function draftFit(ids, p, at = null) {
   const limit = { QB: 2, RB: 6, TE: 4 }[p.pos];
   if (limit && ids.filter((id) => by[id].pos === p.pos).length >= limit)
     return { error: "Уже достигнут лимит · " + limit + " " + p.pos };
-  const layout = draftLayout([...ids, p.id]);
+  // A corrected slot keeps its original round in the roster, as on the server.
+  const projected = [...ids];
+  projected.splice(at == null ? ids.length : Math.floor(at / r.n), 0, p.id);
+  const layout = draftLayout(projected);
   if (layout.bench > rosterSize - startingSlots.length)
     return { error: "Оставьте место в старте · " + draftLayout(ids).needs };
   const key = slot(layout.slots.indexOf(p.id));
@@ -1284,14 +1322,14 @@ function pickTile(round, col) {
   const num = `<span class="pickNo">${label}</span>`;
   const direction = `<span class="pickDir" aria-hidden="true">${arrow}</span>`;
   if (!p) {
-    const live = k === r.picks.length && r.stage === "draft";
+    const live = k === currentPick() && r.stage === "draft";
     return `<div class="pickTile ${live ? "onClock" : "vacant"}" data-slot="${k}" ${mark} ${live ? 'aria-current="step"' : ""}>${num}${direction}${live ? '<strong class="cellClock"></strong>' : ""}</div>`;
   }
   const short = p.name.replace(/^(\S)\S*\s+/u, "$1. ");
-  return `<button type="button" class="pickTile selectedPick ${p.pos}" data-op="profile:${esc(p.id)}" data-slot="${k}" ${mark} aria-label="${esc([label, r.members[col].name, p.name, p.pos, p.team, pick.auto ? "автопик" : ""].join(" "))}">
+  return `<button type="button" class="pickTile selectedPick ${p.pos}" data-op="profile:${esc(p.id)}" data-slot="${k}" ${mark} aria-label="${esc([label, r.members[col].name, p.name, p.pos, p.team, pick.auto ? "автопик" : pick.commissioner ? "выбор комиссионера" : ""].join(" "))}">
    <b class="pickName">${esc(short)}</b>${num}
    <span class="pickClub"><b>${esc(r.stage === "draft" ? depthRole(p) || p.pos : p.pos)}</b> · ${esc(p.team)}</span>
-   ${direction}${pick.auto ? '<span class="pickAuto">АВТО</span>' : ""}${draftPhoto(p)}
+   ${direction}${pick.auto ? '<span class="pickAuto">АВТО</span>' : pick.commissioner ? '<span class="pickAuto">КОМ</span>' : ""}${draftPhoto(p)}
   </button>`;
 }
 function board() {
@@ -1409,7 +1447,7 @@ function showNextPick() {
   pickNews.innerHTML = `<div class="newsCard ${p.pos}" style="--life:${ms}ms">
     <div class="newsNumber"><b>${pickLabel(k)}</b><span>${esc(depthRole(p) || p.pos)}</span></div>
     <div class="newsCopy">
-    <span class="newsFlag">${pick.auto ? "Автопик" : pick.team === r.me ? "Ваш выбор" : "Пик"} №${k + 1} · ${esc(p.team)}</span>
+    <span class="newsFlag">${pick.auto ? "Автопик" : pick.commissioner ? "Комиссар" : pick.team === r.me ? "Ваш выбор" : "Пик"} №${k + 1} · ${esc(p.team)}</span>
     <strong class="cut">${esc(p.name)}</strong>
     <div>${badge(pick.team, 18)}<span class="cut">${who}</span></div>
     </div>${draftPhoto(p)}
@@ -1422,15 +1460,11 @@ function reportPicks(before) {
     return;
   }
   if (!["lobby", "draft"].includes(before.stage)) return;
-  // A single response may contain a human pick and two consecutive bot picks.
-  let start = 0;
-  while (
-    start < before.picks.length &&
-    before.picks[start].id === r.picks[start]?.id
-  )
-    start++;
-  if (start < before.picks.length) clearPickNews();
-  for (let i = start; i < r.picks.length; i++) pickEvents.push(i);
+  // A single-slot correction must not replay all the subsequent selections.
+  if (before.picks.some((p, i) => p.id !== r.picks[i]?.id)) clearPickNews();
+  r.picks.forEach((p, i) => {
+    if (p.id && p.id !== before.picks[i]?.id) pickEvents.push(i);
+  });
   if (!pickHandle && pickEvents.length) showNextPick();
 }
 const sortLabels = {
@@ -2120,7 +2154,7 @@ function renderProfile() {
     actions = "";
   let fit = null;
   if (own() && i < 0 && r.stage === "draft" && !p.inactive) {
-    fit = draftFit(own().roster, p);
+    fit = draftFit(own().roster, p, r.turn === r.me ? r.repickAt : null);
     actions =
       btn(
         "queue:" + p.id,
@@ -2211,6 +2245,166 @@ function renderProfile() {
  }</div>
  ${actions ? '<div class="pickbar">' + actions + "</div>" : ""}`);
 }
+function draftManager(title, body) {
+  popup(title, `<div class="stack" id="draftManager">${body}</div>`);
+  sheet.scrollTop = 0;
+}
+function pickInfo(k) {
+  const x = r.picks[k],
+    p = by[x.id];
+  return `<span class="pickIndex">${pickLabel(k)}<small>№${k + 1}</small></span>
+    <span class="grow cut">${esc(p.name)}<small class="cut">${team(x.team)}${x.auto ? " · Авто" : x.commissioner ? " · Ком." : ""}</small></span>${roleTag(p)}`;
+}
+function pickSummary(k) {
+  return `<div class="hero row">${pickInfo(k)}</div>`;
+}
+function pickTarget(at) {
+  const i = at < 0 ? r.turn : r.picks[at].team;
+  const ids = r.members[i].roster.filter((x) => x !== r.picks[at]?.id);
+  return { i, ids };
+}
+function openPickList(at) {
+  const previous = at === "history";
+  let info = "";
+  if (!previous) {
+    const { i, ids } = pickTarget(at);
+    const needs = draftLayout(ids).needs;
+    info = `<div class="hero stack"><div class="row">${badge(i, 32)}<b class="cut">${team(i)}</b><b class="light">${pickLabel(at < 0 ? currentPick() : at)}</b></div>
+      ${at < 0 ? "" : `<small>Заменяем · ${esc(by[r.picks[at].id].name)}</small>`}
+      <small>${ids.length}/12 · ${needs ? "Нужны в старт · " + needs : "Старт собран"} · QB ${ids.filter((x) => by[x].pos === "QB").length}/2</small></div>`;
+  }
+  const filters = previous
+    ? [["", "Все команды"], ...r.members.map((m, i) => [i, m.name])]
+    : [["", "Все позиции"], ...positions.map((p) => [p, p])];
+  draftManager(
+    previous
+      ? "Исправить пик"
+      : at < 0
+        ? "Выбрать за команду"
+        : "Заменить игрока",
+    info +
+      `<div class="pickSearch"><input type="search" id="pickSearch" aria-label="Поиск" placeholder="${previous ? "Пик или игрок" : "Игрок или клуб"}">${sel("pickFilter", filters, "")}</div>
+    <div class="adminChoices" id="pickList" data-at="${at}"></div>` +
+      (previous
+        ? "<small>Выберите пик, чтобы посмотреть варианты исправления.</small>"
+        : at < 0
+          ? ""
+          : btn("pickHistory:" + at, "Назад", "plain slim")),
+  );
+  renderAdminChoices();
+}
+function renderAdminChoices() {
+  const list = $("#pickList"),
+    mode = list.dataset.at,
+    filter = $("#pickFilter").value,
+    q = normalizeQuery($("#pickSearch").value);
+  let rows = [];
+  if (mode === "history") {
+    for (let k = r.picks.length - 1; k >= 0; k--) {
+      const x = r.picks[k],
+        p = by[x.id];
+      if (!p || (filter !== "" && x.team !== +filter)) continue;
+      if (
+        q &&
+        ![
+          p.name,
+          p.team,
+          r.members[x.team].name,
+          pickLabel(k),
+          "№" + (k + 1),
+        ].some((t) => normalizeQuery(t).includes(q))
+      )
+        continue;
+      rows.push(
+        btn("pickHistory:" + k, pickInfo(k) + ic("next"), "pickChoice"),
+      );
+    }
+  } else {
+    const { ids } = pickTarget(+mode);
+    const fit = {};
+    for (const p of players) {
+      if (p.inactive || owner(p.id) >= 0 || (filter && p.pos !== filter))
+        continue;
+      if (
+        q &&
+        !normalizeQuery([p.name, p.team, p.clubName, p.pos].join(" ")).includes(
+          q,
+        )
+      )
+        continue;
+      const f = (fit[p.pos] ??= draftFit(
+        ids,
+        p,
+        +mode < 0 ? r.repickAt : +mode,
+      ));
+      rows.push(
+        btn(
+          "selectCandidate:" + mode + ":" + p.id,
+          `${roleTag(p)}<span class="grow cut">${esc(p.name)}<small class="cut">${esc(p.team)} · ADR ${p.adr ?? "—"}</small></span><small class="pickFit">${f.error || f.label}</small>`,
+          "pickChoice",
+          !!f.error,
+        ),
+      );
+    }
+  }
+  list.innerHTML =
+    rows.join("") || empty("Никого не нашли. Измените поиск или фильтр.");
+  list.scrollTop = 0;
+}
+function pickHistory(at) {
+  draftManager(
+    "Пик " + pickLabel(at),
+    pickSummary(at) +
+      btn("assignPlayer:" + at, "Заменить игрока", "primary") +
+      btn("askReturn:" + at, "Вернуть ход команде", "ghost") +
+      "<small>Оба варианта сохранят остальные пики и время текущего хода.</small>" +
+      btn("askRewind:" + at, "Откатить с этого пика", "ghost danger") +
+      "<small>Отменит выбранный пик и все последующие. Сначала покажем список.</small>" +
+      btn("manageBoard", "Ко всем пикам", "plain slim"),
+  );
+}
+function confirmCorrection(at, rewind) {
+  const i = r.picks[at].team,
+    count = r.picks.length - at;
+  const undoList = rewind
+    ? `<div class="warn">Пиков к отмене — ${count}. Все игроки ниже вернутся в пул.</div>
+    <div class="adminChoices previewPicks">${r.picks
+      .slice(at)
+      .map((_, k) => `<div class="pickChoice">${pickInfo(at + k)}</div>`)
+      .join("")}</div>`
+    : pickSummary(at) +
+      `<p>Игрок вернётся в пул. Команда ${team(i)} получит полное время на повторный выбор. Затем продолжим с пика ${pickLabel(r.picks.length)} с оставшимся временем.</p>`;
+  draftManager(
+    rewind ? "Откатить с " + pickLabel(at) + "?" : "Повторить один пик?",
+    undoList +
+      `<small>Драфт останется на паузе. ${rewind ? "Следующий ход · " + team(i) : "Все остальные пики сохранятся."}</small>` +
+      btn(
+        (rewind ? "applyRewind:" : "applyReturn:") + at,
+        rewind ? "Отменить пики · " + count : "Вернуть ход",
+        rewind ? "ghost danger" : "primary",
+      ) +
+      btn("pickHistory:" + at, "Назад", "plain slim"),
+  );
+}
+function confirmPlayer(at, id) {
+  const { i, ids } = pickTarget(at),
+    p = by[id],
+    editing = at >= 0;
+  const isLast = !editing && currentPick() === r.n * rosterSize - 1;
+  draftManager(
+    editing ? "Подтвердить замену" : "Подтвердить выбор",
+    `<div class="hero stack"><div class="row">${badge(i, 32)}<b class="grow cut">${team(i)}</b><b class="light">${pickLabel(editing ? at : currentPick())}</b></div>
+      ${editing ? "<small>В пул · " + esc(by[r.picks[at].id].name) + "</small>" : ""}
+      <div class="row">${face(p)}<b class="grow cut">${esc(p.name)}<small>${esc(p.team)} · ${draftFit(ids, p, editing ? at : r.repickAt).label}</small></b>${roleTag(p)}</div></div>
+      <small>${editing ? "Заменится только этот пик. Остальные пики и таймер сохранятся." : isLast ? "Это последний пик. Драфт завершится." : "Драфт останется на паузе, если все составы ещё не заполнены."}</small>` +
+      btn(
+        "commitCandidate:" + at + ":" + id,
+        editing ? "Заменить игрока" : "Подтвердить пик",
+        "primary",
+      ) +
+      btn("assignPlayer:" + at, "Назад", "plain slim"),
+  );
+}
 function confirmOp(op, title, desc) {
   popup(title, "<p>" + desc + "</p>" + btn("ok:" + op, "Подтвердить", "main"));
 }
@@ -2218,6 +2412,7 @@ document.addEventListener("input", (e) => {
   if (["fromWeek", "endWeek"].includes(e.target.id)) recalcFormat();
   if (e.target.id === "compareQuery") compareSearch();
   if (e.target.id === "mockSearch") mockRows();
+  if (e.target.id === "pickSearch") renderAdminChoices();
   if (["start", "end"].includes(e.target.id)) timePreview();
   if (e.target.id === "query") {
     q = e.target.value;
@@ -2262,6 +2457,8 @@ document.addEventListener("change", (e) => {
     case "draftMode":
       refreshPlan();
       return;
+    case "pickFilter":
+      return renderAdminChoices();
     case "mockN":
       mockSeats();
       return;
@@ -2563,12 +2760,33 @@ document.addEventListener("click", async (e) => {
       return load("order", { order: seatOrder, fixed: !!numInput("fixed") });
     case "extend":
       return load("extend");
+    case "manageBoard":
+      return openPickList("history");
+    case "pickHistory":
+      return pickHistory(+v);
+    case "askReturn":
+    case "askRewind":
+      return confirmCorrection(+v, op === "askRewind");
+    case "applyReturn":
+    case "applyRewind":
+      return load(op === "applyRewind" ? "rewind" : "reopenPick", {
+        at: +v,
+        expectedId: r.picks[+v].id,
+      });
+    case "assignPlayer":
+      return openPickList(v == null ? -1 : +v);
+    case "selectCandidate":
+      return confirmPlayer(+v, w);
+    case "commitCandidate":
+      return +v < 0
+        ? load("commissionPick", { at: currentPick(), team: r.turn, id: w })
+        : load("editPick", { at: +v, expectedId: r.picks[+v].id, id: w });
     case "forcePick":
       confirmOp(
         op,
         "Сделать автопик?",
         team(r.turn) +
-          " получит первого подходящего игрока из очереди или по ADR. Если это последний ход, драфт завершится.",
+          " получит игрока по потребностям состава. Сначала обязательные позиции, затем FLEX и запас. Последний ход завершит драфт.",
       );
       return;
     case "undo": {
@@ -2782,7 +3000,7 @@ document.addEventListener("click", async (e) => {
     case "queue":
       return load("queue", { id: v });
     case "pick":
-      return load("pick", { id: v, at: r.picks.length });
+      return load("pick", { id: v, at: currentPick() });
     case "swap":
       if (chosen && chosen !== v) {
         let a = chosen;
@@ -3372,19 +3590,50 @@ function mockSeats() {
   );
 }
 function mockAllowed(ids, p) {
-  const group = [...ids, p.id].map((x) => by[x].pos),
-    count = (k) => group.filter((x) => x === k).length;
-  return (
-    count("QB") <= 2 &&
-    count("RB") <= 6 &&
-    count("TE") <= 4 &&
-    group.length +
-      Math.max(0, 1 - count("QB")) +
-      Math.max(0, 2 - count("RB")) +
-      Math.max(0, 2 - count("WR")) +
-      Math.max(0, 1 - count("TE")) <=
-      12
+  return !draftFit(ids, p).error;
+}
+function mockCandidates(ids, taken, n) {
+  // Match engine.auto_pick: the practice room has no private queues.
+  const need = { QB: 1, RB: 2, WR: 2, TE: 1 };
+  const counts = Object.fromEntries(
+    positions.map((pos) => [pos, ids.filter((x) => by[x].pos === pos).length]),
   );
+  const flexOpen = ["RB", "WR", "TE"].every((pos) => counts[pos] <= need[pos]);
+  const weights = {};
+  let tier = Infinity,
+    candidates = [];
+  for (const [index, p] of players.entries()) {
+    if (p.inactive || taken.has(p.id)) continue;
+    const pos = p.pos,
+      c = counts[pos];
+    if (!(pos in weights)) {
+      const cost =
+        pos === "QB"
+          ? rosterSize * c
+          : pos === "TE"
+            ? 3 * c
+            : 0.5 * c + 1.5 * Math.max(0, c - 2);
+      weights[pos] = {
+        stage: c < need[pos] ? 0 : flexOpen && pos !== "QB" ? 1 : 2,
+        cost: n * cost,
+        ok: mockAllowed(ids, p),
+      };
+    }
+    const w = weights[pos];
+    if (!w.ok || w.stage > tier) continue;
+    if (w.stage < tier) {
+      tier = w.stage;
+      candidates = [];
+    }
+    candidates.push({ p, rank: (p.adr ?? index + 1) + w.cost });
+  }
+  return candidates
+    .sort(
+      (a, b) =>
+        Number(a.p.adr == null) - Number(b.p.adr == null) || a.rank - b.rank,
+    )
+    .slice(0, 20)
+    .map((x) => x.p);
 }
 function mockTurn(m) {
   const i = m.picks.length,
@@ -3409,12 +3658,7 @@ function trainPick(id) {
     const i = mockTurn(m),
       ids = m.teams[i],
       style = m.styles[i];
-    let candidates = [];
-    for (const p of players) {
-      if (!p.inactive && !m.picks.includes(p.id) && mockAllowed(ids, p))
-        candidates.push(p);
-      if (candidates.length >= 20) break;
-    }
+    const candidates = mockCandidates(ids, new Set(m.picks), n);
     let pick = candidates[0];
     if (style !== "adr") {
       const priority = candidates.filter(

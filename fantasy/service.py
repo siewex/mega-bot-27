@@ -459,6 +459,7 @@ class Store:
         )
         data["room"].pop("predecessor", None)
         data["room"].pop("turnClock", None)
+        data["room"].pop("savedTurn", None)
         data["room"].pop("draftLink", None)
         data["room"].pop("draftPost", None)
         if admin:
@@ -698,7 +699,7 @@ class Server:
             or (clock.get("retryLevel") == level and stamp < clock["retryAt"])
         ):
             return
-        number = len(s["picks"]) + 1
+        number = game.pick_index(s) + 1
         due = datetime.fromtimestamp(s["deadline"], MOSCOW).strftime(
             "%d.%m в %H:%M:%S МСК"
         )
@@ -714,7 +715,7 @@ class Server:
         message = (
             f"{heading} · пик №{number}\n{s['name']} · {team['name']}\n"
             f"На выбор — {duration.strip()} игрового времени.{pause}\n"
-            f"Автопик {due}.\nСначала бот проверит вашу очередь, затем выберет игрока по ADR."
+            f"Автопик {due}.\nАвтопик сначала закрывает старт, затем FLEX и запас. Среди подходящих игроков в приоритете ваша очередь."
         )
         self.sending_picks.add(key)
         self.spawn(self.deliver_pick(key, team["uid"], message, level, stamp))
@@ -759,7 +760,7 @@ class Server:
                 self.spawn(
                     self.notice(
                         t["uid"],
-                        f"🏈 {s['name']} • Ваш выбор №{len(s['picks']) + 1}. Осталось {max(1, s['deadline'] - now())} сек.",
+                        f"🏈 {s['name']} • Ваш выбор №{game.pick_index(s) + 1}. Осталось {max(1, s['deadline'] - now())} сек.",
                     )
                 )
         elif s["stage"] in ("season", "done"):
@@ -1074,7 +1075,7 @@ class Server:
                         self.spawn(self.publish(after, a, d["id"], after["members"][i]))
                 if a == "start":
                     self.draft_started(code)
-                if a == "forcePick" and after["stage"] == "season":
+                if a in ("forcePick", "commissionPick") and after["stage"] == "season":
                     self.notify(code)
                 if a == "advanceMode" and self.auto and after["autoAdvance"]:
                     self.wakeup.set()

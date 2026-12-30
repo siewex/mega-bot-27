@@ -285,6 +285,80 @@ button.powerRow.ownRow {
     gap: 6px;
   }
 }
+/* Paused draft controls */
+button.assignPick {
+  background: #193b42;
+  color: var(--teal);
+  border: 1px solid #5ae9c031;
+}
+#draftManager {
+  grid-template-columns: minmax(0, 1fr);
+}
+.pickSearch {
+  display: grid;
+  grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr);
+  gap: 8px;
+}
+.pickSearch input,
+.pickSearch select {
+  width: 100%;
+  min-width: 0;
+  font-size: 14px;
+}
+.adminChoices {
+  max-height: min(46vh, 460px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  border-radius: 15px;
+  background: var(--card);
+}
+.previewPicks {
+  max-height: 34vh;
+}
+.adminChoices .pickChoice {
+  display: flex;
+  align-items: center;
+  justify-content: flex-start;
+  width: 100%;
+  min-width: 0;
+  gap: 10px;
+  padding: 12px;
+  border: 0;
+  border-bottom: 1px solid #ffffff0d;
+  background: transparent;
+  text-align: left;
+  border-radius: 0;
+  font-size: 14px;
+  font-weight: 700;
+}
+.pickChoice .pickFit {
+  max-width: 38%;
+  text-align: right;
+  color: var(--teal);
+}
+.pickChoice:disabled .pickFit {
+  color: #ffcb6c;
+}
+.pickChoice .tag {
+  min-width: 42px;
+  text-align: center;
+}
+.pickIndex {
+  color: var(--teal);
+  font-variant-numeric: tabular-nums;
+  min-width: 35px;
+}
+.pickIndex small {
+  font-size: 11px;
+}
+.pickChoice small,
+.pickIndex small {
+  font-weight: 500;
+  margin-top: 3px;
+}
+.autoGuide {
+  padding: 0 6px;
+}
 /* Live fantasy slots and projected Madden roles */
 .draftShortcut {
   display: flex;

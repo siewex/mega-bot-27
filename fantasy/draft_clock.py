@@ -72,6 +72,25 @@ def begin(s, stamp=None):
     s["deadline"] = finish(night(s), stamp, s["seconds"]) if stamp is not None else 0
 
 
+def suspend(s):
+    """Temporarily give an earlier pick its own clock during a manual pause."""
+    current_clock = s.get("turnClock") or dict(
+        seconds=s["seconds"], night=s.get("night"), sent=0
+    )
+    s["savedTurn"] = dict(clock=current_clock, left=s["left"])
+    begin(s)
+
+
+def restore(s, stamp):
+    saved = s.pop("savedTurn")
+    # New serial prevents an asynchronous DM receipt from affecting this turn.
+    s["turnClock"] = dict(saved["clock"], serial=current(s)["serial"] + 1)
+    if s["deadline"]:
+        s.update(deadline=finish(night(s), stamp, saved["left"]), left=0)
+    else:
+        s["left"] = saved["left"]
+
+
 def view(s, stamp):
     window = night(s)
     wake = wake_at(window, stamp)

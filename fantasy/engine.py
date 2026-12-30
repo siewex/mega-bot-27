@@ -114,8 +114,12 @@ def seat(s, uid):
     return next((i for i, t in enumerate(s["members"]) if t["uid"] == uid), -1)
 
 
+def pick_index(s):
+    return s.get("repickAt", len(s["picks"]))
+
+
 def turn(s):
-    i, n = len(s["picks"]), s["n"]
+    i, n = pick_index(s), s["n"]
     return i % n if i // n % 2 == 0 else n - 1 - i % n
 
 
@@ -149,42 +153,108 @@ def possible(ids, pool):
     )
 
 
-def pick(s, pool, now, pid=None):
+# A round is worth n ADR places. These costs only affect this team's auto-pick.
+REQUIRED = Counter(SLOTS[:-1])
+
+
+def position_cost(pos, count):
+    if pos == "QB":
+        # A second QB can only cover one slot. Defer it by a full draft in the ADR comparison.
+        return SIZE * count
+    if pos == "TE":
+        return 3 * count
+    return 0.5 * count + 1.5 * max(0, count - 2)
+
+
+def auto_pick(s, pool):
+    team = s["members"][turn(s)]
+    ids = team["roster"]
+    counts = Counter(pool[x]["pos"] for x in ids)
+    flex_open = all(counts[p] <= REQUIRED[p] for p in ("RB", "WR", "TE"))
+    taken = {p["id"] for p in s["picks"]}
+    queue = {x: i for i, x in enumerate(team["queue"])}
+    stages = {}
+    winner = best = None
+    for order, (pid, player) in enumerate(pool.items()):
+        if pid in taken or player.get("inactive"):
+            continue
+        pos = player["pos"]
+        if pos not in REQUIRED:
+            continue
+        # Slot eligibility is identical for all players of the same position.
+        if pos not in stages:
+            tier = (
+                0
+                if counts[pos] < REQUIRED[pos]
+                else 1
+                if flex_open and pos != "QB"
+                else 2
+            )
+            stages[pos] = tier if possible(ids + [pid], pool) else None
+        if stages[pos] is None:
+            continue
+        rank = player.get("adr")
+        adjusted = (rank or order + 1) + s["n"] * position_cost(pos, counts[pos])
+        key = (stages[pos], queue.get(pid, len(queue)), rank is None, adjusted, order)
+        if best is None or key < best:
+            winner, best = pid, key
+    return winner
+
+
+def release_pick(s, pick):
+    pid = pick["id"]
+    s["members"][pick["team"]]["roster"].remove(pid)
+    for t in s["members"]:
+        idx = t.get("queueBefore", {}).pop(pid, None)
+        if idx is not None and len(t["queue"]) < 30 and pid not in t["queue"]:
+            t["queue"].insert(idx, pid)
+
+
+def pick(s, pool, now, pid=None, *, commissioner=False):
     idx = turn(s)
     team = s["members"][idx]
     roster = team["roster"]
-    taken = {p["id"] for p in s["picks"]}
     auto = pid is None
     if auto:
-        pid = next(
-            (
-                p
-                for p in [*team["queue"], *pool]
-                if p not in taken
-                and not pool[p].get("inactive")
-                and possible(roster + [p], pool)
-            ),
-            None,
-        )
+        pid = auto_pick(s, pool)
+    taken = {p["id"] for p in s["picks"]}
     check(
         pid in pool and not pool[pid].get("inactive") and pid not in taken,
         "Игрок уже выбран или недоступен",
     )
-    check(possible(roster + [pid], pool), "Оставьте место для старта. Максимум два QB")
-    roster.append(pid)
+    check(
+        pool[pid]["pos"] != "QB" or sum(pool[x]["pos"] == "QB" for x in roster) < 2,
+        "Максимум 2 QB на весь состав, включая запас",
+    )
+    check(
+        possible(roster + [pid], pool),
+        "Проверьте места для старта и лимиты QB, RB и TE",
+    )
+    entry = dict(team=idx, id=pid, auto=auto)
+    if commissioner:
+        entry["commissioner"] = True
+    if "repickAt" in s:
+        at = s.pop("repickAt")
+        check(s["picks"][at]["team"] == idx and s["picks"][at]["id"] is None)
+        place = sum(1 for p in s["picks"][:at] if p["team"] == idx)
+        roster.insert(place, pid)
+        s["picks"][at] = entry
+        draft_clock.restore(s, now)
+    else:
+        roster.append(pid)
+        s["picks"].append(entry)
+        if len(s["picks"]) < SIZE * s["n"]:
+            draft_clock.begin(s, now)
     for t in s["members"]:
         if pid in t["queue"]:
             t.setdefault("queueBefore", {})[pid] = t["queue"].index(pid)
             t["queue"].remove(pid)
-    s["picks"].append(dict(team=idx, id=pid, auto=auto))
     if len(s["picks"]) == SIZE * s["n"]:
         s.pop("turnClock", None)
         s.update(stage="season", deadline=0, priority=list(reversed(range(s["n"]))))
         for t in s["members"]:
             t.pop("queueBefore", None)
             t["roster"] = arrange(t["roster"], pool)
-    else:
-        draft_clock.begin(s, now)
 
 
 def turn_due(s, now):
@@ -670,7 +740,10 @@ def action(s, uid, admin, d, pool, feed, now):
                 "Ночная пауза. Можно пополнить очередь",
             )
             check(
-                s["deadline"] > now and me == turn(s) and len(s["picks"]) == d["at"],
+                s["deadline"] > now
+                and me == turn(s)
+                and type(d["at"]) is int
+                and pick_index(s) == d["at"],
                 "Ход уже изменился",
             )
             check(isinstance(d["id"], str))
