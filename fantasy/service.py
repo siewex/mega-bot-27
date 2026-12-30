@@ -22,7 +22,16 @@ from aiogram.types import (
 from aiogram.utils.web_app import safe_parse_webapp_init_data
 from aiohttp import ClientSession, web
 
-from . import analytics, avatars, commission, draft_chat, draft_clock, report, rollover
+from . import (
+    analytics,
+    avatars,
+    commission,
+    draft_chat,
+    draft_clock,
+    report,
+    rollover,
+    waiver_chat,
+)
 from . import engine as game
 from .draft_clock import MOSCOW
 from .neon import Feed
@@ -62,6 +71,7 @@ class Store:
     def __init__(self, path):
         self.scouting = {}
         self.draft_chat = draft_chat.destination()
+        self.waiver_chat = waiver_chat.destination()
         self.db = sqlite3.connect(path)
         self.db.execute("PRAGMA journal_mode=WAL")
         self.db.execute(
@@ -74,6 +84,14 @@ class Store:
             k[2:]: json.loads(v)
             for k, v in self.db.execute("SELECT k,v FROM kv WHERE k LIKE 'r:%'")
         }
+        # Never forward a pending report to another group after a configuration change.
+        for code, room in self.rooms.items():
+            if (
+                room.get("waiverPosts")
+                and room["waiverPosts"][0]["chat"] != self.waiver_chat
+            ):
+                room.pop("waiverPosts")
+                self.save("r:" + code, room)
         self.catalogs = {
             int(k[2:]): json.loads(v)
             for k, v in self.db.execute("SELECT k,v FROM kv WHERE k LIKE 'c:%'")
@@ -367,6 +385,8 @@ class Store:
                     else "Комиссионер"
                 )
                 commission.history(s, stamp, who, note)
+        if d["action"] == "waivers" and self.waiver_chat:
+            waiver_chat.enqueue(s, cat["players"], self.waiver_chat)
         self.put(code, s)
         return code
 
@@ -495,6 +515,8 @@ class Store:
             else [],
         )
         data["room"].pop("waiverHistory", None)
+        data["room"].pop("waiverPosts", None)
+        data["room"]["waiverChatReady"] = bool(self.waiver_chat)
         data["room"].pop("predecessor", None)
         data["room"].pop("turnClock", None)
         data["room"].pop("savedTurn", None)
@@ -534,6 +556,7 @@ class Server:
         self.draft_retry = 0
         self.sending_picks = set()
         self.draft_announcer = draft_chat.Announcer(store, bot)
+        self.waiver_announcer = waiver_chat.Announcer(store, bot)
 
     def lobby_notice(self, s, message, skip=None):
         for i, t in enumerate(s["members"]):
@@ -907,6 +930,7 @@ class Server:
         for code in self.store.rooms:
             self.pick_notice(code, stamp)
             self.draft_announcer.check(code, stamp, self.spawn)
+            self.waiver_announcer.check(code, stamp, self.spawn)
 
     async def timer(self):
         while True:
@@ -1108,6 +1132,8 @@ class Server:
                 if a == "join":
                     self.store.remember(user, issued)
                 after = self.store.rooms[code]
+                if a == "waivers":
+                    self.waiver_announcer.check(code, stamp, self.spawn)
                 if a in ("waivers", "accept", "block"):
                     self.alerts(after, before=before)
                 if a == "close":

@@ -9,7 +9,7 @@ from .service import Store
 from .test_fantasy import fixture
 
 
-class WaiverTest(unittest.TestCase):
+class WaiverFixture:
     def setUp(self):
         tmp = tempfile.TemporaryDirectory()
         self.addCleanup(tmp.cleanup)
@@ -59,6 +59,8 @@ class WaiverTest(unittest.TestCase):
     def report(self, uid=99):
         return self.db.waiver_report("AB", uid, uid == 99)
 
+
+class WaiverTest(WaiverFixture, unittest.TestCase):
     def test_only_admin_sees_all_bids_before_and_after(self):
         self.offer(0, amount=37)
         self.offer(1, amount=42)
